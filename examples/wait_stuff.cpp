@@ -215,14 +215,23 @@ void wait_first_value_impl( std::shared_ptr< boost::fibers::buffered_channel< T 
                                 std::forward< Fns >( functions) ... );
 }
 
+#if defined(__cpp_lib_is_invocable) && __cpp_lib_is_invocable >= 201703L
+template <typename>
+struct result_of;
+template <typename F, typename... Args>
+struct result_of<F(Args...)> : std::invoke_result<F, Args...> {};
+#else
+using std::result_of;
+#endif
+
 //[wait_first_value
 // Assume that all passed functions have the same return type. The return type
 // of wait_first_value() is the return type of the first passed function. It is
 // simply invalid to pass NO functions.
 template< typename Fn, typename ... Fns >
-typename std::result_of< Fn() >::type
+typename result_of< Fn() >::type
 wait_first_value( Fn && function, Fns && ... functions) {
-    typedef typename std::result_of< Fn() >::type return_t;
+    typedef typename result_of< Fn() >::type return_t;
     typedef boost::fibers::buffered_channel< return_t > channel_t;
     auto chanp( std::make_shared< channel_t >( 64) );
     // launch all the relevant fibers
@@ -301,12 +310,12 @@ void wait_first_outcome_impl( CHANP chan,
 // simply invalid to pass NO functions.
 //[wait_first_outcome
 template< typename Fn, typename ... Fns >
-typename std::result_of< Fn() >::type
+typename result_of< Fn() >::type
 wait_first_outcome( Fn && function, Fns && ... functions) {
     // In this case, the value we pass through the channel is actually a
     // future -- which is already ready. future can carry either a value or an
     // exception.
-    typedef typename std::result_of< Fn() >::type return_t;
+    typedef typename result_of< Fn() >::type return_t;
     typedef boost::fibers::future< return_t > future_t;
     typedef boost::fibers::buffered_channel< future_t > channel_t;
     auto chanp(std::make_shared< channel_t >( 64) );
@@ -393,13 +402,13 @@ private:
 // simply invalid to pass NO functions.
 //[wait_first_success
 template< typename Fn, typename ... Fns >
-typename std::result_of< Fn() >::type
+typename result_of< Fn() >::type
 wait_first_success( Fn && function, Fns && ... functions) {
     std::size_t count( 1 + sizeof ... ( functions) );
     // In this case, the value we pass through the channel is actually a
     // future -- which is already ready. future can carry either a value or an
     // exception.
-    typedef typename std::result_of< typename std::decay< Fn >::type() >::type return_t;
+    typedef typename result_of< typename std::decay< Fn >::type() >::type return_t;
     typedef boost::fibers::future< return_t > future_t;
     typedef boost::fibers::buffered_channel< future_t > channel_t;
     auto chanp( std::make_shared< channel_t >( 64) );
@@ -469,13 +478,13 @@ Example wfss( runner, "wait_first_success()", [](){
 // No need to break out the first Fn for interface function: let the compiler
 // complain if empty.
 // Our functions have different return types, and we might have to return any
-// of them. Use a variant, expanding std::result_of<Fn()>::type for each Fn in
+// of them. Use a variant, expanding result_of<Fn()>::type for each Fn in
 // parameter pack.
 template< typename ... Fns >
-boost::variant< typename std::result_of< Fns() >::type ... >
+boost::variant< typename result_of< Fns() >::type ... >
 wait_first_value_het( Fns && ... functions) {
     // Use buffered_channel<boost::variant<T1, T2, ...>>; see remarks above.
-    typedef boost::variant< typename std::result_of< Fns() >::type ... > return_t;
+    typedef boost::variant< typename result_of< Fns() >::type ... > return_t;
     typedef boost::fibers::buffered_channel< return_t > channel_t;
     auto chanp( std::make_shared< channel_t >( 64) );
     // launch all the relevant fibers
@@ -621,10 +630,10 @@ void wait_all_values_impl( std::shared_ptr< nchannel< T > > chan,
 // Return a shared_ptr<buffered_channel<T>> from which the caller can
 // retrieve each new result as it arrives, until 'closed'.
 template< typename Fn, typename ... Fns >
-std::shared_ptr< boost::fibers::buffered_channel< typename std::result_of< Fn() >::type > >
+std::shared_ptr< boost::fibers::buffered_channel< typename result_of< Fn() >::type > >
 wait_all_values_source( Fn && function, Fns && ... functions) {
     std::size_t count( 1 + sizeof ... ( functions) );
-    typedef typename std::result_of< Fn() >::type return_t;
+    typedef typename result_of< Fn() >::type return_t;
     typedef boost::fibers::buffered_channel< return_t > channel_t;
     // make the channel
     auto chanp( std::make_shared< channel_t >( 64) );
@@ -644,10 +653,10 @@ wait_all_values_source( Fn && function, Fns && ... functions) {
 // type. It is simply invalid to pass NO functions.
 //[wait_all_values
 template< typename Fn, typename ... Fns >
-std::vector< typename std::result_of< Fn() >::type >
+std::vector< typename result_of< Fn() >::type >
 wait_all_values( Fn && function, Fns && ... functions) {
     std::size_t count( 1 + sizeof ... ( functions) );
-    typedef typename std::result_of< Fn() >::type return_t;
+    typedef typename result_of< Fn() >::type return_t;
     typedef std::vector< return_t > vector_t;
     vector_t results;
     results.reserve( count);
@@ -704,10 +713,10 @@ template< typename Fn, typename ... Fns >
 std::shared_ptr<
     boost::fibers::buffered_channel<
         boost::fibers::future<
-            typename std::result_of< Fn() >::type > > >
+            typename result_of< Fn() >::type > > >
 wait_all_until_error_source( Fn && function, Fns && ... functions) {
     std::size_t count( 1 + sizeof ... ( functions) );
-    typedef typename std::result_of< Fn() >::type return_t;
+    typedef typename result_of< Fn() >::type return_t;
     typedef boost::fibers::future< return_t > future_t;
     typedef boost::fibers::buffered_channel< future_t > channel_t;
     // make the channel
@@ -729,10 +738,10 @@ wait_all_until_error_source( Fn && function, Fns && ... functions) {
 // is simply invalid to pass NO functions.
 //[wait_all_until_error
 template< typename Fn, typename ... Fns >
-std::vector< typename std::result_of< Fn() >::type >
+std::vector< typename result_of< Fn() >::type >
 wait_all_until_error( Fn && function, Fns && ... functions) {
     std::size_t count( 1 + sizeof ... ( functions) );
-    typedef typename std::result_of< Fn() >::type return_t;
+    typedef typename result_of< Fn() >::type return_t;
     typedef typename boost::fibers::future< return_t > future_t;
     typedef std::vector< return_t > vector_t;
     vector_t results;
@@ -819,10 +828,10 @@ Example waue( runner, "wait_all_until_error()", [](){
 // same return type. It is simply invalid to pass NO functions.
 //[wait_all_collect_errors
 template< typename Fn, typename ... Fns >
-std::vector< typename std::result_of< Fn() >::type >
+std::vector< typename result_of< Fn() >::type >
 wait_all_collect_errors( Fn && function, Fns && ... functions) {
     std::size_t count( 1 + sizeof ... ( functions) );
-    typedef typename std::result_of< Fn() >::type return_t;
+    typedef typename result_of< Fn() >::type return_t;
     typedef typename boost::fibers::future< return_t > future_t;
     typedef std::vector< return_t > vector_t;
     vector_t results;
