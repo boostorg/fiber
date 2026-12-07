@@ -98,7 +98,7 @@ public:
             });
     }
 
-    void awakened( context * ctx) noexcept {
+    void awakened( context * ctx) noexcept override {
         BOOST_ASSERT( nullptr != ctx);
         BOOST_ASSERT( ! ctx->ready_is_linked() );
         ctx->ready_link( rqueue_); /*< fiber, enqueue on ready queue >*/
@@ -107,7 +107,7 @@ public:
         }
     }
 
-    context * pick_next() noexcept {
+    context * pick_next() noexcept override {
         context * ctx( nullptr);
         if ( ! rqueue_.empty() ) { /*<
             pop an item from the ready queue
@@ -123,12 +123,12 @@ public:
         return ctx;
     }
 
-    bool has_ready_fibers() const noexcept {
+    bool has_ready_fibers() const noexcept override {
         return 0 < counter_;
     }
 
 //[asio_rr_suspend_until
-    void suspend_until( std::chrono::steady_clock::time_point const& abs_time) noexcept {
+    void suspend_until( std::chrono::steady_clock::time_point const& abs_time) noexcept override {
         // Set a timer so at least one handler will eventually fire, causing
         // run_one() to eventually return.
         if ( (std::chrono::steady_clock::time_point::max)() != abs_time) {
@@ -159,7 +159,7 @@ public:
 //]
 
 //[asio_rr_notify
-    void notify() noexcept {
+    void notify() noexcept override {
         // Something has happened that should wake one or more fibers BEFORE
         // suspend_timer_ expires. Reset the timer to cause it to fire
         // immediately, causing the run_one() call to return. In theory we
