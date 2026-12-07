@@ -14,6 +14,8 @@
 #include <random>
 #include <thread>
 
+#include <boost/config.hpp>
+
 #include <boost/fiber/detail/config.hpp>
 #include <boost/fiber/detail/cpu_relax.hpp>
 #include <boost/fiber/detail/rtm.hpp>
@@ -99,7 +101,7 @@ public:
         splk_.lock();
     }
 
-    bool try_lock() noexcept {
+    BOOST_ATTRIBUTE_NODISCARD bool try_lock() noexcept {
         if ( rtm_status::success != rtm_begin() ) {
             return false;
         }
