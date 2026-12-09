@@ -45,6 +45,7 @@ exe simple : simple.cpp ;
 exe wait_stuff : wait_stuff.cpp /boost/variant//boost_variant ;
 exe work_sharing : work_sharing.cpp ;
 exe work_stealing : work_stealing.cpp ;
+exe work_stealing_uring : work_stealing_uring.cpp : <fiber-uring>off:<build>no ;
 
 exe asio/autoecho : asio/autoecho.cpp /boost/asio//boost_asio ;
 exe asio/exchange : asio/exchange.cpp /boost/asio//boost_asio ;

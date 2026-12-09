@@ -47,3 +47,17 @@ outstanding I/O fibers before replacing a scheduler or shutting down its
 pool. Ring initialization errors throw `std::system_error`. Calling an I/O
 wrapper on a thread using another scheduler returns `-1` with `errno` set to
 `ENOTSUP` for otherwise valid arguments.
+
+[The runnable pipe example](examples/work_stealing_uring.cpp) queues a writer
+fiber on the first thread. On the second thread, a reader waits for a byte.
+While that read is pending, the second thread steals the writer, writes the
+byte, and resumes the reader.
+
+From this repository root on Linux, using a C++11 compiler, Boost development
+headers, Boost.Context and liburing, build and run it with:
+
+```sh
+c++ -std=c++11 -O2 -pthread -Iinclude examples/work_stealing_uring.cpp \
+    src/*.cpp src/algo/*.cpp -lboost_context -luring -o /tmp/work_stealing_uring_example
+/tmp/work_stealing_uring_example
+```
