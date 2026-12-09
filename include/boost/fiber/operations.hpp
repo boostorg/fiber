@@ -82,7 +82,7 @@ inline bool initialize_thread(algo::algorithm::ptr_t algo, stack_allocator_wrapp
 }
 
 template< typename SchedAlgo, typename ... Args >
-void use_scheduling_algorithm( Args && ... args) noexcept {
+void use_scheduling_algorithm( Args && ... args) {
     initialize_thread(new SchedAlgo(std::forward< Args >( args) ... ), make_stack_allocator_wrapper<boost::fibers::default_stack>());
 }
 

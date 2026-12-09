@@ -44,6 +44,18 @@ add_library(boost_fiber
 
 add_library(Boost::fiber ALIAS boost_fiber)
 
+option(BOOST_FIBER_ENABLE_URING "Build the Linux io_uring scheduler" OFF)
+if(BOOST_FIBER_ENABLE_URING)
+  find_path(BOOST_FIBER_URING_INCLUDE_DIR liburing.h)
+  find_library(BOOST_FIBER_URING_LIBRARY uring)
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT BOOST_FIBER_URING_INCLUDE_DIR OR NOT BOOST_FIBER_URING_LIBRARY)
+    message(FATAL_ERROR "Boost.Fiber io_uring support requires Linux and liburing")
+  endif()
+  target_sources(boost_fiber PRIVATE src/algo/work_stealing_uring.cpp)
+  target_include_directories(boost_fiber PRIVATE ${BOOST_FIBER_URING_INCLUDE_DIR})
+  target_link_libraries(boost_fiber PRIVATE ${BOOST_FIBER_URING_LIBRARY})
+endif()
+
 target_include_directories(boost_fiber PUBLIC include)
 
 target_link_libraries(boost_fiber

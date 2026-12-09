@@ -141,6 +141,10 @@ public:
 
     bool has_ready_fibers() const noexcept;
 
+    algo::algorithm * get_algorithm() const noexcept {
+        return algo_.get();
+    }
+
     void set_algo( algo::algorithm::ptr_t) noexcept;
 
     void attach_main_context( context *) noexcept;

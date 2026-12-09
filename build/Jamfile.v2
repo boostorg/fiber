@@ -57,6 +57,9 @@ rule numa ( properties * )
     return $(result) ;
 }
 
+lib uring : : <name>uring ;
+explicit uring ;
+
 lib boost_fiber
     : algo/algorithm.cpp
       algo/round_robin.cpp
@@ -75,6 +78,8 @@ lib boost_fiber
       timed_mutex.cpp
       scheduler.cpp
     : <link>shared:<library>/boost/context//boost_context
+      <fiber-uring>on:<source>algo/work_stealing_uring.cpp
+      <fiber-uring>on:<library>uring
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions

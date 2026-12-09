@@ -249,7 +249,7 @@ be entered when the fiber scheduler has a chance to resume it later.]]
         void swap( fiber &, fiber &) noexcept;
 
         template< typename SchedAlgo, typename ... Args >
-        void use_scheduling_algorithm( Args && ...) noexcept;
+        void use_scheduling_algorithm( Args && ...);
 
         bool initialize_thread(algo::algorithm::ptr_t, stack_allocator_wrapper&&) noexcept;
 
@@ -443,7 +443,7 @@ prior to the call.]]
 [function_heading use_scheduling_algorithm]
 
     template< typename SchedAlgo, typename ... Args >
-    void use_scheduling_algorithm( Args && ... args) noexcept;
+    void use_scheduling_algorithm( Args && ... args);
 
 [variablelist
 [[Effects:] [Directs __boost_fiber__ to use `SchedAlgo`, which must be a
@@ -455,7 +455,7 @@ algorithm, make that thread call `use_scheduling_algorithm()` before any other
 __boost_fiber__ entry point. If no scheduler has been set for the current
 thread by the time __boost_fiber__ needs to use it, the library will
 create a default [class_link round_robin] instance for this thread.]]
-[[Throws:] [Nothing]]
+[[Throws:] [Exceptions from allocating or constructing the scheduling algorithm or its stack allocator.]]
 [[See also:] [[link scheduling Scheduling], [link custom Customization]]]
 ]
 

@@ -7,4 +7,5 @@ import feature ;
 import os ;
 
 feature.feature numa : on : optional propagated composite ;
+feature.feature fiber-uring : off on : propagated ;
 feature.compose <numa>on : <define>BOOST_USE_NUMA ;
