@@ -44,7 +44,6 @@ struct pool {
     guard_mutex keys_mutex;
     std::map<pthread_key_t, std::shared_ptr<key_info>> keys;
     pthread_t next_id = 1;
-    std::atomic<unsigned> running{0};
     fb::fiber_specific_ptr<task> current{nullptr};
 };
 pool *rt;
@@ -121,9 +120,9 @@ int run_main(int (*main_fn)(int, char **, char **), int argc, char **argv, char 
     }
     managed = true;
     int result = main_fn(argc, argv, env);
-    if (rt->running.load()) mark_exiting();
-    else stop_workers();
-    managed = false;
+    // Global destructors and atexit callbacks can still wait for virtual
+    // threads. Keep the pool and interposition active until process exit.
+    mark_exiting();
     return result;
 }
 
@@ -244,7 +243,6 @@ int create(pthread_t *out, const pthread_attr_t *attr, void *(*start)(void *), v
         rt->next_id += 2;
         if (mode == PTHREAD_CREATE_JOINABLE) rt->handles.emplace(t->id, t);
     }
-    ++rt->running;
     try {
         if (donor_tls) {
             t->donor.reset(new tls_donor);
@@ -261,11 +259,9 @@ int create(pthread_t *out, const pthread_attr_t *attr, void *(*start)(void *), v
             cleanup_keys(*t);
             t->donor.reset();
             rt->current.release();
-            --rt->running;
             t->result.set_value(result);
         }).detach();
     } catch (...) {
-        --rt->running;
         guard lock(rt->handles_mutex);
         rt->handles.erase(t->id);
         throw;

@@ -86,6 +86,33 @@ void detached_at_exit() {
     REQUIRE(pthread_mutex_unlock(&mutex) == 0);
 }
 
+void join_at_exit() {
+    static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+    static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+    static pthread_t thread;
+    static bool waiting = false, stop = false;
+
+    REQUIRE(pthread_mutex_lock(&mutex) == 0);
+    REQUIRE(pthread_create(&thread, nullptr, [](void *) -> void * {
+        REQUIRE(pthread_mutex_lock(&mutex) == 0);
+        waiting = true;
+        REQUIRE(pthread_cond_signal(&cv) == 0);
+        while (!stop) REQUIRE(pthread_cond_wait(&cv, &mutex) == 0);
+        REQUIRE(pthread_mutex_unlock(&mutex) == 0);
+        return nullptr;
+    }, nullptr) == 0);
+    while (!waiting) REQUIRE(pthread_cond_wait(&cv, &mutex) == 0);
+    REQUIRE(pthread_mutex_unlock(&mutex) == 0);
+
+    REQUIRE(std::atexit([] {
+        REQUIRE(pthread_mutex_lock(&mutex) == 0);
+        stop = true;
+        REQUIRE(pthread_cond_signal(&cv) == 0);
+        REQUIRE(pthread_mutex_unlock(&mutex) == 0);
+        REQUIRE(pthread_join(thread, nullptr) == 0);
+    }) == 0);
+}
+
 int thread_count() {
     DIR *dir = opendir("/proc/self/task");
     REQUIRE(dir != nullptr);
@@ -100,6 +127,10 @@ int main(int argc, char **argv) {
     REQUIRE(argc == 2);
     if (!std::strcmp(argv[1], "detach")) {
         detached_at_exit();
+        return 0;
+    }
+    if (!std::strcmp(argv[1], "atexit")) {
+        join_at_exit();
         return 0;
     }
     pthread_t parent;

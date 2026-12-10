@@ -99,9 +99,9 @@ remain stable across steals, and joining a logical thread suspends the caller.
 | Other synchronization | Reader-preferred rwlocks, process-private barriers, spin locks with cooperative contention, once initialization |
 | Pthread keys | Per-fiber values for keys created inside the managed runtime, including cleanup callbacks before join returns |
 
-The runtime is active during application `main` and on its worker pool.
-Startup constructors, teardown callbacks and independently created native
-threads use libc. Keep synchronization involving a given object within one
+The runtime is active from application `main` through process teardown
+and on its worker pool. Startup constructors and independently created
+native threads use libc. Keep synchronization involving a given object within one
 runtime. Fibers use the default pthread stack size with a guard page. Explicit stack
 sizes and detached state are supported.
 Process-shared synchronization, robust mutexes, cancellation, per-fiber

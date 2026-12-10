@@ -48,6 +48,9 @@ if(BUILD_TESTING)
   add_test(NAME pthread_preload_detached_exit COMMAND ${CMAKE_COMMAND} -E env
     LD_PRELOAD=$<TARGET_FILE:boost_fiber_preload> FIBER_WORKERS=1 $<TARGET_FILE:test_pthread_preload> detach)
   set_tests_properties(pthread_preload_detached_exit PROPERTIES TIMEOUT 5)
+  add_test(NAME pthread_preload_join_at_exit COMMAND ${CMAKE_COMMAND} -E env
+    LD_PRELOAD=$<TARGET_FILE:boost_fiber_preload> FIBER_WORKERS=1 $<TARGET_FILE:test_pthread_preload> atexit)
+  set_tests_properties(pthread_preload_join_at_exit PROPERTIES TIMEOUT 5)
   add_test(NAME pthread_preload_native COMMAND test_pthread_preload 25)
   add_executable(test_preload_io ../test/test_preload_io.cpp)
   target_compile_features(test_preload_io PRIVATE cxx_std_11)
