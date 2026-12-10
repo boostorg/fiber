@@ -68,10 +68,11 @@ timed_mutex::try_lock() {
     if ( nullptr == owner_) {
         owner_ = active_ctx;
     }
+    bool acquired = active_ctx == owner_;
     lk.unlock();
     // let other fiber release the lock
     active_ctx->yield();
-    return active_ctx == owner_;
+    return acquired;
 }
 
 void

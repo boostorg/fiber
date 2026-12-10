@@ -1,0 +1,19 @@
+# Distributed under the Boost Software License, Version 1.0.
+set(boost_fiber_core_sources
+  src/algo/algorithm.cpp
+  src/algo/round_robin.cpp
+  src/algo/shared_work.cpp
+  src/algo/work_stealing.cpp
+  src/barrier.cpp
+  src/condition_variable.cpp
+  src/context.cpp
+  src/fiber.cpp
+  src/future.cpp
+  src/mutex.cpp
+  src/properties.cpp
+  src/recursive_mutex.cpp
+  src/recursive_timed_mutex.cpp
+  src/scheduler.cpp
+  src/timed_mutex.cpp
+  src/waker.cpp
+)

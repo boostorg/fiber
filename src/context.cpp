@@ -67,6 +67,11 @@ static intrusive_ptr< context > make_dispatcher_context(stack_allocator_wrapper&
                 boost::context::preallocated{ storage, size, sctx }, std::move( salloc) } };
 }
 
+#if defined(BOOST_FIBERS_PTHREAD_PRELOAD)
+// Returning from process main may abandon detached pthread-equivalent fibers.
+extern "C" bool boost_fiber_preload_exiting() noexcept;
+#endif
+
 // schwarz counter
 struct context_initializer {
     static thread_local context *   active_;
@@ -83,6 +88,9 @@ struct context_initializer {
 
     ~context_initializer() {
         if ( 0 == --counter_) {
+#if defined(BOOST_FIBERS_PTHREAD_PRELOAD)
+            if ( boost_fiber_preload_exiting()) return;
+#endif
             deinitialize();
         }
     }

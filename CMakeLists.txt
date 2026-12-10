@@ -23,24 +23,8 @@ message(STATUS "Boost.Fiber: NUMA target OS is ${BOOST_FIBER_NUMA_TARGET_OS}")
 
 # boost_fiber
 
-add_library(boost_fiber
-  src/algo/algorithm.cpp
-  src/algo/round_robin.cpp
-  src/algo/shared_work.cpp
-  src/algo/work_stealing.cpp
-  src/barrier.cpp
-  src/condition_variable.cpp
-  src/context.cpp
-  src/fiber.cpp
-  src/future.cpp
-  src/mutex.cpp
-  src/properties.cpp
-  src/recursive_mutex.cpp
-  src/recursive_timed_mutex.cpp
-  src/scheduler.cpp
-  src/timed_mutex.cpp
-  src/waker.cpp
-)
+include(src/sources.cmake)
+add_library(boost_fiber ${boost_fiber_core_sources})
 
 add_library(Boost::fiber ALIAS boost_fiber)
 
@@ -141,4 +125,12 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test/CMakeLists.txt")
 
   add_subdirectory(test)
 
+endif()
+
+option(BOOST_FIBER_BUILD_PRELOAD "Build experimental Linux/glibc pthread interposer" OFF)
+if(BOOST_FIBER_BUILD_PRELOAD)
+  if(NOT BOOST_FIBER_ENABLE_URING)
+    message(FATAL_ERROR "BOOST_FIBER_BUILD_PRELOAD requires BOOST_FIBER_ENABLE_URING")
+  endif()
+  add_subdirectory(preload)
 endif()

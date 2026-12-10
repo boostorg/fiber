@@ -61,3 +61,86 @@ c++ -std=c++11 -O2 -pthread -Iinclude examples/work_stealing_uring.cpp \
     src/*.cpp src/algo/*.cpp -lboost_context -luring -o /tmp/work_stealing_uring_example
 /tmp/work_stealing_uring_example
 ```
+
+### Running an ordinary pthread application on fibers
+
+The experimental preload library targets dynamically linked Linux x86-64
+applications using glibc 2.34 or newer. The standalone build needs CMake,
+a C++11 compiler, Boost development headers, Boost.Context and liburing.
+Run these commands from the repository root:
+
+```sh
+cmake -S preload -B /tmp/boost-fiber-preload -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/boost-fiber-preload -j4
+/tmp/boost-fiber-preload/preload_threads_example
+FIBER_WORKERS=4 LD_PRELOAD=/tmp/boost-fiber-preload/libboost_fiber_preload.so \
+    /tmp/boost-fiber-preload/preload_threads_example
+ctest --test-dir /tmp/boost-fiber-preload --output-on-failure
+```
+
+[The example](examples/preload_threads.cpp) uses ordinary `std::thread`,
+`std::mutex` and `std::condition_variable`. It counts Linux threads via
+`/proc/self/status` after all 32 jobs reach a gate. The native run reports
+33 threads and the preloaded run reports four. The number of worker TIDs
+seen by the jobs depends on scheduling. Both runs print `Joined: 32`.
+Replace the example executable with your application to try the same library.
+A Boost superproject build can enable the target with
+`BOOST_FIBER_ENABLE_URING=ON` and `BOOST_FIBER_BUILD_PRELOAD=ON`.
+
+The main thread and three native workers install `work_stealing_uring`.
+`FIBER_WORKERS` sets the total, including the main thread (default 4).
+Each interposed `pthread_create` enqueues one fiber. Logical thread IDs
+remain stable across steals, and joining a logical thread suspends the caller.
+
+| Facility | Supported calls and behavior |
+| --- | --- |
+| Threads | Create, join with return value, detach, self, exit from a created fiber, cooperative yield |
+| Mutex and condition variable | Process-private ordinary, recursive and error-checking mutexes, try/timed locks, wait, signal, broadcast and absolute deadlines with realtime or monotonic clocks |
+| Other synchronization | Reader-preferred rwlocks, process-private barriers, spin locks with cooperative contention, once initialization |
+| Pthread keys | Per-fiber values for keys created inside the managed runtime, including cleanup callbacks before join returns |
+
+The runtime is active during application `main` and on its worker pool.
+Startup constructors, teardown callbacks and independently created native
+threads use libc. Keep synchronization involving a given object within one
+runtime. Fibers use the default pthread stack size with a guard page. Explicit stack
+sizes and detached state are supported.
+Process-shared synchronization, robust mutexes, cancellation, per-fiber
+signals, affinity, scheduling policy and fork with a live pool are outside
+this implementation's scope. Virtual thread IDs are opaque and can be passed
+only to supported pthread APIs.
+
+By default C/C++ language TLS (including `thread_local` and `errno`) belongs
+to the current OS worker. During managed execution the preload routes libc's `read`, `write`,
+`pread`, `pwrite` (including their 64-bit symbols), `readv`, `writev`,
+`fsync`, `fdatasync` and `close` through io_uring.
+Direct syscalls and hidden libc calls, including some stdio internals,
+bypass ELF interposition. Semaphores, futexes and
+`std::this_thread::sleep_for` can still occupy a worker. Applications
+that depend on native TLS isolation or kernel-thread-specific behavior
+require changes before using this mode.
+
+#### Experimental donor TLS
+
+Set `FIBER_DONOR_TLS=1` to give each virtual pthread a dedicated parked
+native pthread. The application executable needs only the preload library
+at launch. For example, with the standalone build above:
+
+```sh
+FIBER_WORKERS=4 FIBER_DONOR_TLS=1 \
+    LD_PRELOAD=/tmp/boost-fiber-preload/libboost_fiber_preload.so \
+    /tmp/boost-fiber-preload/test_preload_tls
+```
+
+A virtual pthread runs application code with its donor's FS base. The
+interposed pthread and I/O functions restore the current worker's FS base
+before entering Boost.Fiber, and restore the donor's base when returning
+to application code. The donor stays alive until the task returns. Its
+native TLS destructors run on the donor before the logical join completes.
+Every live virtual pthread therefore adds one parked OS thread to the pool
+thread count.
+
+This opt-in experiment depends on x86-64 glibc. Calls outside the interposed
+API may execute with the donor's glibc thread descriptor while the kernel
+sees a worker. Applications that depend on kernel thread identity, async
+signals, or TLS destructor callbacks that synchronize with managed fibers
+are outside this experiment's scope.

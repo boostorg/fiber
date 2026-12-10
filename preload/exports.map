@@ -1,0 +1,5 @@
+{
+  global: __libc_start_main; pthread_*; sched_yield; exit;
+          read; write; pread; pwrite; pread64; pwrite64; readv; writev; fsync; fdatasync; close;
+  local: *;
+};
