@@ -56,15 +56,23 @@ public:
         const void *key_;
         bool owned_ = true;
     public:
-        T *value;
-        ref(table &t, const void *key) : table_(t), key_(key) {
+        T *value = nullptr;
+        ref(table &t, const void *key, bool create = true) : table_(t), key_(key) {
             guard lock(t.mutex_);
-            auto &e = t.entries_[key];
-            ++e.refs;
-            value = &e.value;
+            if (create) {
+                auto &e = t.entries_[key];
+                ++e.refs;
+                value = &e.value;
+            } else {
+                auto it = t.entries_.find(key);
+                if (it != t.entries_.end()) {
+                    ++it->second.refs;
+                    value = &it->second.value;
+                }
+            }
         }
         ref(ref const&) = delete;
-        ~ref() { if (owned_) table_.release(key_); }
+        ~ref() { if (owned_ && value) table_.release(key_); }
         void keep() { owned_ = false; }
     };
     void release(const void *key) {

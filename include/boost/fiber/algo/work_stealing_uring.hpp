@@ -19,6 +19,8 @@ class BOOST_FIBERS_DECL work_stealing_uring final : public algorithm {
 
 public:
     explicit work_stealing_uring( std::uint32_t thread_count, bool suspend = true);
+    work_stealing_uring( std::uint32_t thread_count, bool suspend, bool eager_completion);
+    work_stealing_uring( std::uint32_t thread_count, bool suspend, bool eager_completion, bool batch_submission);
     ~work_stealing_uring() override;
 
     void awakened( context *) noexcept override;

@@ -2,9 +2,8 @@
 #include "internal.hpp"
 #include <boost/fiber/barrier.hpp>
 #include <boost/fiber/recursive_timed_mutex.hpp>
-#include <boost/fiber/timed_mutex.hpp>
+#include <cstdint>
 #include <climits>
-#include <cstring>
 
 namespace {
 using namespace shim;
@@ -26,21 +25,138 @@ int convert_time(clockid_t clock, const timespec *ts, deadline &out) {
     return 0;
 }
 
-struct mutex_state {
-    fb::timed_mutex plain;
-    fb::recursive_timed_mutex recursive;
+table<fb::recursive_timed_mutex> &recursive_mutexes() {
+    static auto *t = new table<fb::recursive_timed_mutex>;
+    return *t;
+}
+
+struct mutex_waiters {
+    guard_mutex mutex;
+    fb::wait_queue queue;
+    unsigned count = 0;
 };
-struct lock_view {
-    mutex_state *state;
-    bool recursive;
-    void lock() { if (recursive) state->recursive.lock(); else state->plain.lock(); }
-    void unlock() { if (recursive) state->recursive.unlock(); else state->plain.unlock(); }
-    bool try_lock() { return recursive ? state->recursive.try_lock() : state->plain.try_lock(); }
-    bool until(deadline tp) {
-        return recursive ? state->recursive.try_lock_until(tp) : state->plain.try_lock_until(tp);
+
+table<mutex_waiters> &mutex_wait_table(pthread_mutex_t *mutex) {
+    // Separate unrelated contended mutexes. Uncontended mutexes never
+    // touch this table and therefore need no entry at object destruction.
+    static auto *shards = new table<mutex_waiters>[64];
+    auto address = reinterpret_cast<std::uintptr_t>(mutex);
+    return shards[((address >> 3) ^ (address >> 10)) % 64];
+}
+
+// glibc's x86-64 ABI reserves the list links for robust mutexes. For the
+// supported private, non-robust mutex types the next link starts out zero
+// in both pthread_mutex_init and the static initializers.
+using owner_word = decltype(pthread_mutex_t{}.__data.__list.__next);
+constexpr std::uintptr_t waiting_bit = 1;
+static_assert(alignof(fb::context) >= 2, "tagged owner needs a spare bit");
+static_assert(__atomic_always_lock_free(sizeof(owner_word), nullptr),
+              "inline pthread mutex ownership must be lock-free");
+
+owner_word pack_owner(fb::context *owner, bool waiting) noexcept {
+    return reinterpret_cast<owner_word>(reinterpret_cast<std::uintptr_t>(owner) | waiting);
+}
+fb::context *owner_of(owner_word word) noexcept {
+    return reinterpret_cast<fb::context *>(reinterpret_cast<std::uintptr_t>(word) & ~waiting_bit);
+}
+bool has_waiters(owner_word word) noexcept {
+    return (reinterpret_cast<std::uintptr_t>(word) & waiting_bit) != 0;
+}
+owner_word &mutex_owner(pthread_mutex_t *m) noexcept {
+    return m->__data.__list.__next;
+}
+
+int lock_contended(pthread_mutex_t *m, fb::context *active, const deadline *limit) {
+    table<mutex_waiters>::ref entry(mutex_wait_table(m), m);
+    auto &waiters = *entry.value;
+    fb::detail::spinlock_lock lock(waiters.mutex);
+    auto &owner = mutex_owner(m);
+    ++waiters.count;
+    int result = 0;
+    for (;;) {
+        owner_word current = __atomic_load_n(&owner, __ATOMIC_RELAXED);
+        auto *holder = owner_of(current);
+        if (!holder) {
+            owner_word desired = pack_owner(active, waiters.count > 1);
+            if (__atomic_compare_exchange_n(&owner, &current, desired, false,
+                                            __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+                break;
+            continue;
+        }
+        if (!has_waiters(current) &&
+            !__atomic_compare_exchange_n(&owner, &current, pack_owner(holder, true), false,
+                                         __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            continue;
+
+        if (limit) {
+            bool notified = waiters.queue.suspend_and_wait_until(lock, active, *limit);
+            lock.lock();
+            if (!notified) {
+                result = ETIMEDOUT;
+                break;
+            }
+        } else {
+            waiters.queue.suspend_and_wait(lock, active);
+            lock.lock();
+        }
     }
-};
-table<mutex_state> &mutexes() { static auto *t = new table<mutex_state>; return *t; }
+
+    if (--waiters.count == 0 && result != 0) {
+        auto word = __atomic_load_n(&owner, __ATOMIC_RELAXED);
+        if (has_waiters(word)) {
+            // A trylock may claim an unowned word even while the shard entry
+            // is locked. Preserve that new owner if it beats this operation.
+            while (!__atomic_compare_exchange_n(&owner, &word, pack_owner(owner_of(word), false),
+                                                false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+        }
+    } else if (result != 0 && !owner_of(__atomic_load_n(&owner, __ATOMIC_RELAXED))) {
+        // If a timed waiter races with a handoff, another sleeper can take it.
+        waiters.queue.notify_one();
+    }
+    return result;
+}
+
+int lock_inline(pthread_mutex_t *m, bool attempt, clockid_t clock, const timespec *ts) {
+    auto *active = fb::context::active();
+    auto &owner = mutex_owner(m);
+    owner_word current = nullptr;
+    for (;;) {
+        if (__atomic_compare_exchange_n(&owner, &current, pack_owner(active, has_waiters(current)),
+                                        false, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
+            return 0;
+        if (owner_of(current)) break;
+    }
+    if (attempt) return EBUSY;
+    if (owner_of(current) == active) return EDEADLK;
+    deadline limit;
+    if (ts) {
+        if (int err = convert_time(clock, ts, limit)) return err;
+    }
+    return lock_contended(m, active, ts ? &limit : nullptr);
+}
+
+int unlock_inline(pthread_mutex_t *m) {
+    auto *active = fb::context::active();
+    auto &owner = mutex_owner(m);
+    for (;;) {
+        owner_word current = pack_owner(active, false);
+        if (__atomic_compare_exchange_n(&owner, &current, nullptr, false,
+                                        __ATOMIC_RELEASE, __ATOMIC_RELAXED))
+            return 0;
+        if (owner_of(current) != active) return EPERM;
+
+        // The last timed waiter can leave between seeing the bit and looking
+        // up its queue. In that case retry the CAS without allocating.
+        table<mutex_waiters>::ref entry(mutex_wait_table(m), m, false);
+        if (!entry.value) continue;
+        auto &waiters = *entry.value;
+        guard lock(waiters.mutex);
+        __atomic_store_n(&owner, pack_owner(nullptr, waiters.count != 0), __ATOMIC_RELEASE);
+        waiters.queue.notify_one();
+        return 0;
+    }
+}
+
 table<fb::condition_variable_any> &conds() {
     static auto *t = new table<fb::condition_variable_any>; return *t;
 }
@@ -60,43 +176,55 @@ bool supported(pthread_mutex_t *m) {
 
 int acquire(pthread_mutex_t *m, bool attempt, clockid_t clock, const timespec *ts) {
     if (!supported(m)) return ENOTSUP;
-    table<mutex_state>::ref r(mutexes(), m);
-    lock_view lock{r.value, m->__data.__kind == PTHREAD_MUTEX_RECURSIVE};
-    if (!attempt && !ts) lock.lock();
-    else {
-        try {
-            if (!lock.try_lock()) {
-                if (!ts) return EBUSY;
-                deadline limit;
-                if (int err = convert_time(clock, ts, limit)) return err;
-                if (!lock.until(limit)) return ETIMEDOUT;
-            }
-        } catch (std::system_error const& e) {
-            if (attempt && e.code().value() == EDEADLK) return EBUSY;
-            throw;
-        }
+    if (m->__data.__kind != PTHREAD_MUTEX_RECURSIVE) return lock_inline(m, attempt, clock, ts);
+
+    table<fb::recursive_timed_mutex>::ref r(recursive_mutexes(), m);
+    if (!attempt && !ts) r.value->lock();
+    else if (!r.value->try_lock()) {
+        if (!ts) return EBUSY;
+        deadline limit;
+        if (int err = convert_time(clock, ts, limit)) return err;
+        if (!r.value->try_lock_until(limit)) return ETIMEDOUT;
     }
     r.keep(); // ownership carries one table reference through unlock
     return 0;
 }
 int release(pthread_mutex_t *m) {
     if (!supported(m)) return ENOTSUP;
-    table<mutex_state>::ref r(mutexes(), m);
-    lock_view{r.value, m->__data.__kind == PTHREAD_MUTEX_RECURSIVE}.unlock();
-    mutexes().release(m);
+    if (m->__data.__kind != PTHREAD_MUTEX_RECURSIVE) return unlock_inline(m);
+
+    table<fb::recursive_timed_mutex>::ref r(recursive_mutexes(), m);
+    r.value->unlock();
+    recursive_mutexes().release(m);
     return 0;
 }
 
+struct condition_lock {
+    pthread_mutex_t *mutex;
+    void lock() { check(acquire(mutex, false, 0, nullptr)); }
+    void unlock() { check(release(mutex)); }
+
+    static void check(int error) {
+        if (error) throw std::system_error(error, std::generic_category());
+    }
+};
+
 int wait(pthread_cond_t *c, pthread_mutex_t *m, clockid_t clock, const timespec *ts) {
     if (!supported(m) || (c->__data.__wrefs & 1u)) return ENOTSUP;
-    table<mutex_state>::ref mr(mutexes(), m);
     table<fb::condition_variable_any>::ref cr(conds(), c);
-    lock_view lock{mr.value, m->__data.__kind == PTHREAD_MUTEX_RECURSIVE};
+    deadline limit;
     if (ts) {
-        deadline limit;
         if (int err = convert_time(clock, ts, limit)) return err;
-        if (cr.value->wait_until(lock, limit) == fb::cv_status::timeout) return ETIMEDOUT;
-    } else cr.value->wait(lock);
+    }
+    if (m->__data.__kind == PTHREAD_MUTEX_RECURSIVE) {
+        table<fb::recursive_timed_mutex>::ref r(recursive_mutexes(), m);
+        if (ts) return cr.value->wait_until(*r.value, limit) == fb::cv_status::timeout ? ETIMEDOUT : 0;
+        cr.value->wait(*r.value);
+    } else {
+        condition_lock lock{m};
+        if (ts) return cr.value->wait_until(lock, limit) == fb::cv_status::timeout ? ETIMEDOUT : 0;
+        cr.value->wait(lock);
+    }
     return 0;
 }
 int notify(pthread_cond_t *c, bool all) {
@@ -213,7 +341,7 @@ extern "C" int pthread_once(pthread_once_t *control, void (*init)()) {
     std::lock_guard<shim::fb::mutex> lock(*r.value);
     if (__atomic_load_n(control, __ATOMIC_RELAXED) != 2) {
         {
-            shim::application_tls application(runtime.application_base());
+            shim::application_tls application(runtime.donor());
             init();
         }
         __atomic_store_n(control, 2, __ATOMIC_RELEASE);
@@ -259,7 +387,13 @@ extern "C" int pthread_rwlock_init(pthread_rwlock_t *l, const pthread_rwlockattr
 extern "C" int pthread_mutex_destroy(pthread_mutex_t *m) noexcept {
     shim::runtime_tls runtime;
     static auto real = shim::next<decltype(&pthread_mutex_destroy)>("pthread_mutex_destroy");
-    if (shim::managed && mutexes().busy(m)) return EBUSY;
+    if (shim::managed && supported(m)) {
+        if (m->__data.__kind == PTHREAD_MUTEX_RECURSIVE) {
+            if (recursive_mutexes().busy(m)) return EBUSY;
+        } else if (__atomic_load_n(&mutex_owner(m), __ATOMIC_RELAXED)) {
+            return EBUSY;
+        }
+    }
     return real(m);
 }
 extern "C" int pthread_cond_destroy(pthread_cond_t *c) noexcept {

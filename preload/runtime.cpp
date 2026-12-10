@@ -32,6 +32,8 @@ struct task {
 struct task_exit { void *value; };
 struct pool {
     unsigned size;
+    bool eager_completion;
+    bool batch_submission;
     size_t stack_size;
     std::vector<pthread_t> workers;
     std::atomic<unsigned> ready{0};
@@ -51,7 +53,7 @@ std::atomic<bool> exiting{false};
 
 void *worker(void *) {
     try {
-        fb::use_scheduling_algorithm<fb::algo::work_stealing_uring>(rt->size);
+        fb::use_scheduling_algorithm<fb::algo::work_stealing_uring>(rt->size, true, rt->eager_completion, rt->batch_submission);
         managed = true;
     } catch (std::system_error const& e) { rt->error = e.code().value(); }
       catch (std::bad_alloc const&) { rt->error = ENOMEM; }
@@ -91,17 +93,22 @@ int run_main(int (*main_fn)(int, char **, char **), int argc, char **argv, char 
     }
     const char *tls_mode = std::getenv("FIBER_DONOR_TLS");
     donor_tls = tls_mode && std::strcmp(tls_mode, "1") == 0;
+    if (donor_tls) initialize_donor_tls();
     // Process lifetime: a detached task may still be running when main returns.
     try {
         rt = new pool;
         rt->size = count;
+        const char *eager = std::getenv("FIBER_URING_EAGER_COMPLETION");
+        rt->eager_completion = eager && std::strcmp(eager, "1") == 0;
+        const char *batch = std::getenv("FIBER_URING_BATCH_SUBMISSION");
+        rt->batch_submission = batch && std::strcmp(batch, "1") == 0;
         pthread_attr_t defaults;
         if (int err = pthread_getattr_default_np(&defaults))
             throw std::system_error(err, std::generic_category());
         pthread_attr_getstacksize(&defaults, &rt->stack_size);
         pthread_attr_destroy(&defaults);
         rt->workers.reserve(count - 1);
-        fb::use_scheduling_algorithm<fb::algo::work_stealing_uring>(count);
+        fb::use_scheduling_algorithm<fb::algo::work_stealing_uring>(count, true, rt->eager_completion, rt->batch_submission);
         auto native_create = next<decltype(&pthread_create)>("pthread_create");
         for (unsigned i = 1; i < count; ++i) {
             pthread_t id;
@@ -194,7 +201,7 @@ void cleanup_keys(task &t) {
             auto v = it->second;
             t.values.erase(it);
             if (v.key->destructor && find_key(item.first) == v.key) {
-                application_tls application(t.donor ? t.donor->base() : 0);
+                application_tls application(t.donor.get());
                 v.key->destructor(v.value);
             }
         }
@@ -252,7 +259,7 @@ int create(pthread_t *out, const pthread_attr_t *attr, void *(*start)(void *), v
             rt->current.reset(t.get());
             void *result;
             {
-                application_tls application(t->donor ? t->donor->base() : 0);
+                application_tls application(t->donor.get());
                 try { result = start(arg); }
                 catch (task_exit const& e) { result = e.value; }
             }

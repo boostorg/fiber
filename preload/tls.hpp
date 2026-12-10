@@ -5,15 +5,18 @@
 
 namespace shim {
 extern std::atomic<bool> donor_tls;
+void initialize_donor_tls() noexcept;
 int *errno_in_current_tls() noexcept;
+
+class tls_donor;
 
 class application_tls {
     friend class runtime_tls;
-    unsigned long application_ = 0;
+    tls_donor *donor_;
     unsigned long worker_ = 0;
-    application_tls *next_ = nullptr;
+    application_tls *previous_ = nullptr;
 public:
-    explicit application_tls(unsigned long base) noexcept;
+    explicit application_tls(tls_donor *donor) noexcept;
     ~application_tls();
     application_tls(application_tls const&) = delete;
 };
@@ -24,10 +27,12 @@ public:
     runtime_tls() noexcept;
     ~runtime_tls();
     runtime_tls(runtime_tls const&) = delete;
-    unsigned long application_base() const noexcept;
+    tls_donor *donor() const noexcept;
 };
 
 class tls_donor {
+    friend class application_tls;
+    application_tls **slot_ = nullptr;
     pthread_t thread_{};
     std::atomic<unsigned long> base_{0};
     std::atomic<int> stop_{0};

@@ -39,6 +39,18 @@ any worker in its pool can steal a ready worker fiber. Idle threads sleep
 until I/O completes, another thread wakes them, or a fiber timer expires.
 Pass `false` as the second constructor argument to poll while idle.
 
+The dispatcher reaps completion entries in batches. The optional fourth
+constructor argument enables queued submission. An idle worker can then
+submit requests and wait for an I/O completion or a remote notification
+in one ring call. With preload, set `FIBER_URING_BATCH_SUBMISSION=1` to
+enable this mode.
+
+The optional third constructor argument enables immediate completion when
+a request's CQE is already at the head after submission. With preload, set
+`FIBER_URING_EAGER_COMPLETION=1` to try this mode. It can help a stream of
+cached reads and can raise tail latency when many fibers compete for the
+same workers. If both options are enabled, eager completion takes precedence.
+
 The `boost::fibers::uring` namespace provides `read`, `write`, `pread`,
 `pwrite`, `readv`, `writev`, `fsync`, `fdatasync`, and `close` with their
 POSIX signatures. Each call waits for one completion and can return a short
@@ -99,6 +111,11 @@ remain stable across steals, and joining a logical thread suspends the caller.
 | Other synchronization | Reader-preferred rwlocks, process-private barriers, spin locks with cooperative contention, once initialization |
 | Pthread keys | Per-fiber values for keys created inside the managed runtime, including cleanup callbacks before join returns |
 
+For supported private, non-robust mutexes on the x86-64 glibc ABI,
+the interposer stores the ordinary mutex owner in the object itself.
+A sharded table holds fiber wait queues only while a mutex is contended.
+Recursive mutexes keep their separate state.
+
 The runtime is active from application `main` through process teardown
 and on its worker pool. Startup constructors and independently created
 native threads use libc. Keep synchronization involving a given object within one
@@ -134,8 +151,11 @@ FIBER_WORKERS=4 FIBER_DONOR_TLS=1 \
 A virtual pthread runs application code with its donor's FS base. The
 interposed pthread and I/O functions restore the current worker's FS base
 before entering Boost.Fiber, and restore the donor's base when returning
-to application code. The donor stays alive until the task returns. Its
-native TLS destructors run on the donor before the logical join completes.
+to application code. The interposer finds the active scope directly in a
+TLS slot and uses `RDFSBASE`/`WRFSBASE` when the kernel advertises FSGSBASE
+through `AT_HWCAP2`. Other kernels use `arch_prctl`. The donor stays alive
+until the task returns and runs the native TLS destructors before the
+logical join completes.
 Every live virtual pthread therefore adds one parked OS thread to the pool
 thread count.
 

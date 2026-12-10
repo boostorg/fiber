@@ -113,6 +113,38 @@ void join_at_exit() {
     }) == 0);
 }
 
+void timed_mutex_handoff() {
+    pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+    pthread_t timeout, successor;
+    REQUIRE(pthread_mutex_lock(&mutex) == 0);
+    REQUIRE(pthread_create(&successor, nullptr, [](void *arg) -> void * {
+        auto *m = static_cast<pthread_mutex_t *>(arg);
+        REQUIRE(pthread_mutex_lock(m) == 0);
+        REQUIRE(pthread_mutex_unlock(m) == 0);
+        return nullptr;
+    }, &mutex) == 0);
+    REQUIRE(pthread_create(&timeout, nullptr, [](void *arg) -> void * {
+        auto *m = static_cast<pthread_mutex_t *>(arg);
+        timespec limit;
+        REQUIRE(clock_gettime(CLOCK_REALTIME, &limit) == 0);
+        limit.tv_nsec += 2000000;
+        if (limit.tv_nsec >= 1000000000) {
+            limit.tv_nsec -= 1000000000;
+            ++limit.tv_sec;
+        }
+        REQUIRE(pthread_mutex_timedlock(m, &limit) == ETIMEDOUT);
+        return nullptr;
+    }, &mutex) == 0);
+    REQUIRE(pthread_join(timeout, nullptr) == 0);
+    REQUIRE(pthread_mutex_unlock(&mutex) == 0);
+    REQUIRE(pthread_join(successor, nullptr) == 0);
+    REQUIRE(pthread_mutex_destroy(&mutex) == 0);
+    REQUIRE(pthread_mutex_init(&mutex, nullptr) == 0);
+    REQUIRE(pthread_mutex_trylock(&mutex) == 0);
+    REQUIRE(pthread_mutex_unlock(&mutex) == 0);
+    REQUIRE(pthread_mutex_destroy(&mutex) == 0);
+}
+
 int thread_count() {
     DIR *dir = opendir("/proc/self/task");
     REQUIRE(dir != nullptr);
@@ -173,4 +205,5 @@ int main(int argc, char **argv) {
     REQUIRE(pthread_mutex_unlock(&mutex) == 0);
     REQUIRE(pthread_mutex_destroy(&mutex) == 0);
     REQUIRE(pthread_cond_destroy(&cv) == 0);
+    timed_mutex_handoff();
 }

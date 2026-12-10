@@ -25,7 +25,7 @@ extern "C" result symbol parameters { \
     if (use_ring()) { \
         auto rc = shim::fb::uring::operation arguments; \
         int result_errno = rc < 0 ? *shim::errno_in_current_tls() : saved_errno; \
-        if (runtime.application_base()) *application_errno = result_errno; \
+        if (runtime.donor()) *application_errno = result_errno; \
         else *shim::errno_in_current_tls() = result_errno; \
         return rc; \
     } \

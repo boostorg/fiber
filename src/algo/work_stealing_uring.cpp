@@ -23,6 +23,10 @@ namespace {
 struct request {
     context * waiter;
     int result;
+    ::io_uring_sqe const* prepared = nullptr;
+    request * next = nullptr;
+
+    explicit request( context * ctx) noexcept : waiter( ctx), result( 0) {}
 };
 
 int fail( int error) noexcept {
@@ -51,13 +55,25 @@ struct work_stealing_uring::state {
     ::io_uring ring{};
     int wake_fd;
     bool suspend;
+    bool eager_completion;
+    bool batch_submission;
     bool idle = false;  // protected by pool->mutex
     bool prefer_pinned = true;
+    unsigned immediate_completions = 0;
+    bool wake_armed = false;
+    bool wake_completed = false;
+    bool ring_wake_supported = true;
+    request * pending = nullptr;
+    request ** pending_tail = &pending;
     scheduler::ready_queue_type pinned, ready;
     std::shared_ptr< group > pool;
     std::size_t id = 0;
 
-    explicit state( bool sleep) : wake_fd( ::eventfd( 0, EFD_NONBLOCK | EFD_CLOEXEC)), suspend( sleep) {
+    state( bool sleep, bool eager, bool batch) :
+        wake_fd( ::eventfd( 0, EFD_NONBLOCK | EFD_CLOEXEC)),
+        suspend( sleep),
+        eager_completion( eager),
+        batch_submission( batch && !eager) {
         if ( wake_fd < 0) throw std::system_error( errno, std::generic_category(), "eventfd");
         ::io_uring_params params{};
         int rc = io_uring_queue_init_params( 256, &ring, &params);
@@ -104,24 +120,133 @@ struct work_stealing_uring::state {
         while ( ::eventfd_write( wake_fd, one) < 0 && errno == EINTR) {}
     }
 
-    void complete() noexcept {
-        ::io_uring_cqe * cqe;
-        while ( io_uring_peek_cqe( &ring, &cqe) == 0) {
-            auto * op = static_cast< request * >( io_uring_cqe_get_data( cqe));
-            int result = cqe->res;
-            io_uring_cqe_seen( &ring, cqe);
-            if ( op) {
-                op->result = result;
-                context::active()->schedule( op->waiter);
-                // A thief may already have resumed the waiter and destroyed op.
+    void drain_wake() noexcept {
+        eventfd_t value;
+        while ( ::eventfd_read( wake_fd, &value) < 0 && errno == EINTR) {}
+    }
+
+    void enqueue( request & op, ::io_uring_sqe const& prepared) noexcept {
+        op.prepared = &prepared;
+        *pending_tail = &op;
+        pending_tail = &op.next;
+    }
+
+    // Only the dispatcher submits a deferred batch, after every waiter in
+    // the batch has suspended. A wake poll lets GETEVENTS replace ppoll
+    // when the dispatcher would otherwise enter the kernel twice.
+    void submit_pending( bool wait, timespec const* limit = nullptr) noexcept {
+        struct entry {
+            ::io_uring_sqe * sqe;
+            request * op;
+        };
+        entry batch[32];
+        unsigned count = 0;
+        bool combined = wait && ring_wake_supported &&
+            (!limit || ((ring.features & IORING_FEAT_EXT_ARG) &&
+                        (limit->tv_sec || limit->tv_nsec)));
+        if ( combined && !wake_armed) {
+            if ( auto * sqe = io_uring_get_sqe( &ring)) {
+                *sqe = {};
+                io_uring_prep_poll_add( sqe, wake_fd, POLLIN);
+                io_uring_sqe_set_data( sqe, this);
+                batch[count++] = {sqe, nullptr};
+                wake_armed = true;
+            } else {
+                combined = false;
             }
+        }
+        while ( pending && count < 32) {
+            auto * sqe = io_uring_get_sqe( &ring);
+            if ( !sqe) break;
+            auto * op = pending;
+            pending = op->next;
+            *sqe = *op->prepared;
+            io_uring_sqe_set_data( sqe, op);
+            batch[count++] = {sqe, op};
+        }
+        if ( !pending) pending_tail = &pending;
+
+        int result = 0;
+        if ( combined && !pending) {
+            if ( limit) {
+                ::__kernel_timespec ts{};
+                ts.tv_sec = limit->tv_sec;
+                ts.tv_nsec = limit->tv_nsec;
+                ::io_uring_cqe * cqe;
+                result = io_uring_submit_and_wait_timeout( &ring, &cqe, 1, &ts, nullptr);
+            } else {
+                result = io_uring_submit_and_wait( &ring, 1);
+            }
+        }
+        // A wait can be interrupted or report a timeout after submitting
+        // some or all SQEs. Check the real SQ head before retrying or failing.
+        while ( io_uring_sq_ready( &ring)) {
+            result = io_uring_submit( &ring);
+            if ( result == -EINTR) continue;
+            if ( result <= 0) break;
+        }
+        if ( unsigned remaining = io_uring_sq_ready( &ring)) {
+            // Old NOPs may precede this batch. The current unconsumed SQEs
+            // are always the suffix, since this ring has no SQPOLL issuer.
+            unsigned first = remaining < count ? count - remaining : 0;
+            int error = result < 0 ? result : -EAGAIN;
+            for ( unsigned i = first; i < count; ++i) {
+                *batch[i].sqe = {};
+                io_uring_prep_nop( batch[i].sqe);
+                if ( auto * op = batch[i].op) {
+                    op->result = error;
+                    context::active()->schedule( op->waiter);
+                } else {
+                    wake_armed = false;
+                }
+            }
+            // If old NOPs filled the ring and no waiter fit, report the
+            // submission error to one waiter so the dispatcher can progress.
+            if ( count == 0 && pending) {
+                auto * op = pending;
+                pending = op->next;
+                if ( !pending) pending_tail = &pending;
+                op->result = error;
+                context::active()->schedule( op->waiter);
+            }
+        }
+    }
+
+    void complete() noexcept {
+        immediate_completions = 0;
+        ::io_uring_cqe * completions[32];
+        while ( unsigned count = io_uring_peek_batch_cqe( &ring, completions, 32)) {
+            for ( unsigned i = 0; i < count; ++i) {
+                auto * cqe = completions[i];
+                auto * data = io_uring_cqe_get_data( cqe);
+                if ( data == this) {
+                    wake_armed = false;
+                    if ( cqe->res < 0) ring_wake_supported = false;
+                    else wake_completed = true;
+                } else if ( data) {
+                    auto * op = static_cast< request * >( data);
+                    op->result = cqe->res;
+                    context::active()->schedule( op->waiter);
+                    // A thief may already have resumed the waiter and destroyed op.
+                }
+            }
+            io_uring_cq_advance( &ring, count);
         }
     }
 };
 
-work_stealing_uring::work_stealing_uring( std::uint32_t count, bool suspend) {
+work_stealing_uring::work_stealing_uring( std::uint32_t count, bool suspend) :
+    work_stealing_uring( count, suspend, false) {
+}
+
+work_stealing_uring::work_stealing_uring( std::uint32_t count, bool suspend, bool eager_completion) :
+    work_stealing_uring( count, suspend, eager_completion, false) {
+}
+
+work_stealing_uring::work_stealing_uring( std::uint32_t count, bool suspend, bool eager_completion,
+                                       bool batch_submission) {
     if ( count == 0) throw std::invalid_argument( "work_stealing_uring requires a worker");
-    state_.reset( new state( suspend));
+    state_.reset( new state( suspend, eager_completion, batch_submission));
     state_->join( count);
 }
 
@@ -150,9 +275,11 @@ context * work_stealing_uring::pick_next() noexcept {
     auto * active = context::active();
     // suspend() calls pick_next() on the submitting fiber's stack. Only
     // publish completions after control has actually reached the dispatcher.
-    if ( active->is_context( type::dispatcher_context)) s.complete();
+    bool dispatcher = active->is_context( type::dispatcher_context);
+    if ( dispatcher) s.complete();
     if ( s.prefer_pinned && !s.pinned.empty()) {
         s.prefer_pinned = false;
+        if ( dispatcher && s.pending) s.submit_pending( false);
         return pop( s.pinned);
     }
     context * ctx = nullptr;
@@ -174,6 +301,7 @@ context * work_stealing_uring::pick_next() noexcept {
     } else if ( !s.pinned.empty()) {
         ctx = pop( s.pinned);
     }
+    if ( ctx && dispatcher && s.pending) s.submit_pending( false);
     return ctx;
 }
 
@@ -183,7 +311,11 @@ bool work_stealing_uring::has_ready_fibers() const noexcept {
 }
 
 void work_stealing_uring::suspend_until( std::chrono::steady_clock::time_point const& until) noexcept {
-    if ( !state_->suspend) return;
+    auto & s = *state_;
+    if ( !s.suspend) {
+        if ( s.pending) s.submit_pending( false);
+        return;
+    }
     using namespace std::chrono;
     timespec timeout{};
     timespec * limit = nullptr;
@@ -196,13 +328,21 @@ void work_stealing_uring::suspend_until( std::chrono::steady_clock::time_point c
         }
         limit = &timeout;
     }
-    pollfd fds[] = {{state_->ring.ring_fd, POLLIN, 0}, {state_->wake_fd, POLLIN, 0}};
-    if ( ::ppoll( fds, 2, limit, nullptr) > 0 && (fds[1].revents & POLLIN)) {
-        eventfd_t value;
-        while ( ::eventfd_read( state_->wake_fd, &value) < 0 && errno == EINTR) {}
+    if ( s.wake_completed) {
+        // The scheduler checked its remote queue before pick_next() reaped
+        // this CQE. Drain the signal here, then let it check the queue again.
+        s.wake_completed = false;
+        s.drain_wake();
+    } else if ( s.pending) {
+        s.submit_pending( true, limit);
+    } else {
+        pollfd fds[] = {{s.ring.ring_fd, POLLIN, 0}, {s.wake_fd, POLLIN, 0}};
+        if ( ::ppoll( fds, 2, limit, nullptr) > 0 && (fds[1].revents & POLLIN)) {
+            s.drain_wake();
+        }
     }
-    std::lock_guard< std::mutex > lock( state_->pool->mutex);
-    state_->idle = false;
+    std::lock_guard< std::mutex > lock( s.pool->mutex);
+    s.idle = false;
 }
 
 void work_stealing_uring::notify() noexcept {
@@ -220,7 +360,14 @@ int uring_operation::execute( ::io_uring_sqe const& prepared) {
     auto * ctx = context::active();
     auto * algo = dynamic_cast< algo::work_stealing_uring * >( ctx->get_scheduler()->get_algorithm());
     if ( !algo) return fail( ENOTSUP);
-    auto * ring = &algo->state_->ring;
+    auto & state = *algo->state_;
+    request op{ctx};
+    if ( state.batch_submission) {
+        state.enqueue( op, prepared);
+        ctx->suspend();
+        return op.result < 0 ? fail( -op.result) : op.result;
+    }
+    auto * ring = &state.ring;
     auto * sqe = io_uring_get_sqe( ring);
     if ( !sqe) {
         // A series of failed submissions may have left only NOPs in the SQ.
@@ -229,7 +376,6 @@ int uring_operation::execute( ::io_uring_sqe const& prepared) {
         sqe = io_uring_get_sqe( ring);
         if ( !sqe) return fail( EAGAIN);
     }
-    request op{ctx, 0};
     *sqe = prepared;
     io_uring_sqe_set_data( sqe, &op);
     // Single issuer, no SQPOLL. On a submission error the unconsumed tail
@@ -243,7 +389,21 @@ int uring_operation::execute( ::io_uring_sqe const& prepared) {
             return fail( rc < 0 ? -rc : EAGAIN);
         }
     }
-    ctx->suspend();
+    // A cached operation can complete during submission. Consume only our
+    // own CQE at the head here. The dispatcher wakes all other waiters.
+    ::io_uring_cqe * cqe;
+    if ( state.eager_completion && io_uring_cq_ready( ring) && io_uring_peek_cqe( ring, &cqe) == 0 &&
+         io_uring_cqe_get_data( cqe) == &op) {
+        op.result = cqe->res;
+        io_uring_cqe_seen( ring, cqe);
+        // Keep a stream of immediate completions from starving other fibers.
+        if ( ++state.immediate_completions >= 4) {
+            state.immediate_completions = 0;
+            ctx->yield();
+        }
+    } else {
+        ctx->suspend();
+    }
     return op.result < 0 ? fail( -op.result) : op.result;
 }
 

@@ -22,7 +22,7 @@ template< typename Fn >
 void check_signature( Fn, Fn) {}
 
 void single_worker() {
-    fibers::use_scheduling_algorithm< algorithm >( 1);
+    fibers::use_scheduling_algorithm< algorithm >( 1, true, false, true);
     int pipefd[2];
     if ( BOOST_TEST_EQ( ::pipe( pipefd), 0)) {
         char data = 0;
@@ -38,6 +38,27 @@ void single_worker() {
         BOOST_TEST_EQ( data, 'x');
         ::close( pipefd[1]);
         BOOST_TEST_EQ( uring::read( pipefd[0], &data, 1), 0);
+        ::close( pipefd[0]);
+    }
+
+    if ( BOOST_TEST_EQ( ::pipe( pipefd), 0)) {
+        // The only worker is waiting for pipe I/O. A remote notification
+        // must wake it so the writer fiber can make that I/O complete.
+        fibers::promise<void> release_writer;
+        fibers::fiber writer([&] {
+            release_writer.get_future().wait();
+            BOOST_TEST_EQ( uring::write( pipefd[1], "w", 1), 1);
+            ::close( pipefd[1]);
+        });
+        std::thread notifier([&] {
+            std::this_thread::sleep_for( milliseconds( 5));
+            release_writer.set_value();
+        });
+        char byte = 0;
+        BOOST_TEST_EQ( uring::read( pipefd[0], &byte, 1), 1);
+        BOOST_TEST_EQ( byte, 'w');
+        notifier.join();
+        writer.join();
         ::close( pipefd[0]);
     }
 
@@ -76,12 +97,12 @@ void single_worker() {
 }
 
 void two_workers() {
-    fibers::use_scheduling_algorithm< algorithm >( 2);
+    fibers::use_scheduling_algorithm< algorithm >( 2, true, false, true);
     fibers::promise<void> stop;
     auto stopped = stop.get_future();
     std::promise<void> listening;
     std::thread worker([&] {
-        fibers::use_scheduling_algorithm< algorithm >( 2);
+        fibers::use_scheduling_algorithm< algorithm >( 2, true, false, true);
         listening.set_value();
         stopped.wait();
     });
