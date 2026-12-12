@@ -60,14 +60,14 @@ target_link_libraries(boost_fiber
 target_compile_features(boost_fiber PUBLIC cxx_std_11)
 
 target_compile_definitions(boost_fiber
-  PUBLIC BOOST_FIBER_NO_LIB BOOST_FIBERS_NO_LIB
-  PRIVATE BOOST_FIBER_SOURCE BOOST_FIBERS_SOURCE
+  PUBLIC BOOST_FIBERS_NO_LIB
+  PRIVATE BOOST_FIBERS_SOURCE
 )
 
 if(BUILD_SHARED_LIBS)
-  target_compile_definitions(boost_fiber PUBLIC BOOST_FIBER_DYN_LINK BOOST_FIBERS_DYN_LINK)
+  target_compile_definitions(boost_fiber PUBLIC BOOST_FIBERS_DYN_LINK)
 else()
-  target_compile_definitions(boost_fiber PUBLIC BOOST_FIBER_STATIC_LINK)
+  target_compile_definitions(boost_fiber PUBLIC BOOST_FIBERS_STATIC_LINK)
 endif()
 
 # boost_fiber_numa
@@ -107,14 +107,14 @@ target_link_libraries(boost_fiber_numa
 )
 
 target_compile_definitions(boost_fiber_numa
-  PUBLIC BOOST_FIBER_NO_LIB BOOST_FIBERS_NO_LIB
-  PRIVATE BOOST_FIBER_SOURCE BOOST_FIBERS_SOURCE
+  PUBLIC BOOST_FIBERS_NO_LIB
+  PRIVATE BOOST_FIBERS_SOURCE
 )
 
 if(BUILD_SHARED_LIBS)
-  target_compile_definitions(boost_fiber_numa PUBLIC BOOST_FIBER_DYN_LINK BOOST_FIBERS_DYN_LINK)
+  target_compile_definitions(boost_fiber_numa PUBLIC BOOST_FIBERS_DYN_LINK)
 else()
-  target_compile_definitions(boost_fiber_numa PUBLIC BOOST_FIBER_STATIC_LINK)
+  target_compile_definitions(boost_fiber_numa PUBLIC BOOST_FIBERS_STATIC_LINK)
 endif()
 
 # Install
