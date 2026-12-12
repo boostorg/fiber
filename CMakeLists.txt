@@ -60,7 +60,7 @@ target_link_libraries(boost_fiber
 target_compile_features(boost_fiber PUBLIC cxx_std_11)
 
 target_compile_definitions(boost_fiber
-  PUBLIC BOOST_FIBER_NO_LIB
+  PUBLIC BOOST_FIBER_NO_LIB BOOST_FIBERS_NO_LIB
   PRIVATE BOOST_FIBER_SOURCE BOOST_FIBERS_SOURCE
 )
 
@@ -107,7 +107,7 @@ target_link_libraries(boost_fiber_numa
 )
 
 target_compile_definitions(boost_fiber_numa
-  PUBLIC BOOST_FIBER_NO_LIB
+  PUBLIC BOOST_FIBER_NO_LIB BOOST_FIBERS_NO_LIB
   PRIVATE BOOST_FIBER_SOURCE BOOST_FIBERS_SOURCE
 )
 
