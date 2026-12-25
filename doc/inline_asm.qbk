@@ -1,0 +1,221 @@
+[/
+          Copyright Oliver Kowalke 2013.
+ Distributed under the Boost Software License, Version 1.0.
+    (See accompanying file LICENSE_1_0.txt or copy at
+          http://www.boost.org/LICENSE_1_0.txt
+]
+
+[#inline_asm]
+[section:inline_asm Inline-assembly implementation]
+
+__boost_fiber__ performs its context switches through __boost_context__. By
+default __boost_context__ uses __fcontext__; see
+[link implementation Implementations] for the alternatives.
+On a number of targets __boost_context__ also provides an opt-in
+inline-assembly implementation of the context switch. It emits the switch as
+GNU inline assembly at every call site instead of calling a separately
+assembled function. The choice is transparent to __boost_fiber__: its API,
+scheduling and synchronization semantics do not change.
+
+[heading Enabling the inline-assembly implementation]
+
+The inline-assembly implementation must be selected for Boost.Context,
+Boost.Fiber and the program together, because the switch is compiled into
+every translation unit that switches fibers. It is selected by one of the
+following settings:
+
+[table Selecting the inline-assembly implementation
+    [[Build system] [Setting]]
+    [[b2] [`context-impl=inline-asm`]]
+    [[CMake] [`BOOST_CONTEXT_IMPLEMENTATION=inline-asm`]]
+    [[Compiler command line] [`BOOST_USE_INLINE_ASM` defined]]
+]
+
+b2 property `context-impl=inline-asm` is a propagated feature: it builds
+Boost.Context and Boost.Fiber with the implementation and defines
+`BOOST_USE_INLINE_ASM` for the libraries and for every target that b2 builds
+with the property. In a CMake build,
+`BOOST_CONTEXT_IMPLEMENTATION=inline-asm` validates the selected target and
+compiler and defines `BOOST_USE_INLINE_ASM` as a public compile definition of
+Boost.Context; Boost.Fiber links Boost.Context publicly, so the definition
+also reaches Boost.Fiber and CMake consumers of Boost.Fiber. Code built
+without b2 or CMake has to define `BOOST_USE_INLINE_ASM` itself, for the
+libraries as well as for every translation unit that uses them. A
+translation unit compiled without the macro calls the out-of-line switch
+functions that an inline-assembly build of Boost.Context does not provide,
+and the context data of the two implementations is not compatible.
+
+[heading Benefits]
+
+The inline-assembly implementation uses context-aware context switching
+(CACS), as described in
+[@https://photonlibos.github.io/blog/stackful-coroutine-made-fast 'Stackful Coroutine Made Fast'].
+The switch is an asm statement at the call site that declares every register
+it does not restore as clobbered. Thus the compiler saves only the registers
+live at that call site instead of the fixed set that the separately assembled
+`jump_fcontext()` saves on every switch, and each call site has its own
+indirect jump for the branch predictor. `jump_fcontext()` and
+`ontop_fcontext()` become inline code; `make_fcontext()` remains in the
+Boost.Context library.
+
+The figures quoted from Boost.Context are raw context-switch measurements,
+not measurements of Boost.Fiber throughput. In the recursive Fibonacci
+generator benchmark of Boost.Context, the inline-assembly fiber needed about
+25 % (GCC) and 39 % (Clang) less time per value than the fcontext_t fiber. On
+x86_64 a ping-pong switch takes about 6.5 to 7 cycles instead of 8 to 8.5
+cycles, because the switch stores the x87 control word and the control bits
+of MXCSR for the suspended context but loads those of the resumed context
+only where they differ. See
+[@http://www.boost.org/doc/libs/release/libs/context/doc/html/context/performance.html Boost.Context Performance]
+and
+[@http://www.boost.org/doc/libs/release/libs/context/doc/html/context/rationale.html Boost.Context Rationale]
+for the measurements and architecture-specific details.
+
+[note The callee-saved registers among the clobbered registers are saved in
+the prologue and restored in the epilogue of the function containing the
+switch, whether they are live or not. A function that switches once per call
+therefore saves about as many registers as `jump_fcontext()`, and the
+inline-assembly implementation gains most where a function switches several
+times per call, for example in a loop. Boost.Fiber's scheduler performs its
+switches through out-of-line functions in the library (for example
+`context::resume()` and `context::suspend_with_cc()` in `src/context.cpp`),
+typically once per call, so its gain in Boost.Fiber programs can be smaller
+than the raw switch figures; measure the application before relying on the
+option for performance.]
+
+[heading Behaviour and restrictions]
+
+The inline-assembly implementation preserves what the separately assembled
+switch preserves: the frame pointer, the floating-point control state
+described below, the TLS stack guard on ELF targets when
+`BOOST_CONTEXT_TLS_STACK_PROTECTOR` is defined, the stack and fiber fields of
+the Windows thread environment block, and the SEH exception list on i386.
+The function passed to `ontop_fcontext()` is called as an ordinary C++
+function after the asm statement, so exceptions such as `forced_unwind`,
+thrown by `boost::context::fiber::resume_with()` or by the destructor of a
+suspended `boost::context::fiber`, unwind through the fiber normally. A
+debugger or profiler that interrupts a fiber inside the few instructions of
+the switch cannot unwind it.
+
+The x86 switches keep the x87 control word and the control bits of MXCSR per
+context and load them only where they differ; the sticky MXCSR exception
+flags are caller-saved, so the resumed context sees the flags of the suspended
+context. On ppc32 with hard floating point the FPSCR control bits are kept per
+context in the same way. On alpha (FPCR), sparc64 (`%fsr`), riscv64 (`fcsr`)
+and loongarch64 (`fcsr0`) the contexts of a thread share the floating-point
+control settings; on s390x the floating-point control register `fpc` is kept
+per context.
+
+With `BOOST_USE_TSX` (b2 property `htm=tsx`; the CMake build has no option for
+it) the x86 switches neither save nor load MXCSR and the x87 control word, so
+the contexts of a thread share them and a rounding mode set with
+`fesetround()` in one fiber applies to every fiber the thread switches to. In
+translation units compiled for AVX the inline-asm switch also leaves out
+`vzeroupper` when `BOOST_USE_TSX` is defined, so that a switch inside an Intel
+RTM transaction does not abort it; legacy SSE code of the resumed context may
+run slower if AVX code left the upper halves of the YMM registers dirty.
+`BOOST_USE_TSX` has to be defined for all translation units or for none,
+including the user's code: a switch compiled without it loads MXCSR and the
+x87 control word from storage that a switch compiled with it did not write.
+b2 property `htm=tsx` defines `BOOST_USE_TSX` for the library and for every
+target built with the property; in a CMake build or a hand-written build it
+has to be defined manually for the libraries and their consumers.
+
+The inline-assembly implementation is not available for every compiler and
+target:
+
+* GCC 10 or newer or Clang 12 or newer is required (loongarch64: GCC 12 or
+  newer, Clang 17 or newer; sparc64: Clang 15 or newer; alpha: GCC only).
+  MSVC `cl` is not supported.
+* Supported targets are x86_64 (LP64 and x32), i386, arm and arm64 AAPCS,
+  riscv64, s390x, sparc64, alpha and loongarch64 on SysV ELF; mips32 O32 and
+  mips64 N64 on ELF, but not in MIPS16 or microMIPS mode; ppc32 and ppc64 on
+  SysV ELF, AIX XCOFF and Darwin Mach-O (GCC only and untested on Mach-O);
+  x86_64, arm64 (Clang only) and the arm+x86 universal build on Apple Mach-O;
+  and x86_64 and i386 MS ABI, arm64 AAPCS (Clang only) on Windows PE and
+  x86_64 MS ABI on Cygwin PE. i386 Mach-O, 32-bit Cygwin and the
+  ppc32+ppc64 universal Mach-O build are not supported.
+* [link segmented Segmented stacks] are not supported; `segmented-stacks=on`
+  and `BOOST_USE_SEGMENTED_STACKS` require `context-impl=ucontext`.
+* CET shadow stacks (x86) and Zicfiss shadow stacks (riscv64) are not
+  supported. Code compiled with `-fcf-protection=return` or
+  `-fcf-protection=full` is rejected at compile time; `-fcf-protection=branch`
+  is supported. On x86_64 `make_fcontext()` aborts the process if the CET
+  shadow stack is enabled at runtime anyway. On arm64 `-mabi=ilp32` and
+  `-fsanitize=shadow-call-stack` are rejected, and the Guarded Control Stack
+  must stay disabled at runtime.
+* On arm the compiler has to generate ARMv5 or later code, in ARM or Thumb-2
+  mode, with hard-float or soft-float ABI; Thumb-1 is rejected. On MIPS the
+  compiler has to generate O32 or N64 code; `-mips16` and `-mmicromips` are
+  rejected. On s390x only 64-bit code is supported.
+* On x86 the inline switch declares the registers of ISA extensions as
+  clobbered (APX `r16`-`r31`, AVX-512 `xmm16`-`xmm31` and `k0`-`k7`, MMX, and
+  SSE on i386). GCC accepts such a clobber only if the flags of the
+  translation unit enable the extension (`-mapxf`, `-mavx512f`, `-march=...`;
+  `-mapx-features=egpr` alone is not supported). With GCC a function whose
+  `target` attribute or `#pragma GCC target` enables further registers must
+  not switch fibers or contexts itself: the switch may be inlined into it and
+  values kept in those registers would not be preserved. Such a function has
+  to call a function without that attribute which is not inlined
+  (`__attribute__((noinline))`) and switches there.
+* Because `boost::context::fiber::resume()` and `resume_with()` are always
+  inlined into their caller (with fcontext_t as well as with inline-asm), a
+  function whose `target` attribute (with GCC also `#pragma GCC target`)
+  disables an ISA feature that its translation unit enables, for example
+  `__attribute__((target("general-regs-only")))` or
+  `__attribute__((target("no-sse2")))` on x86, cannot call them; call a
+  function without that attribute which is not inlined and resumes there. On
+  MIPS a function with the `mips16` or `micromips` attribute must likewise not
+  switch contexts itself. On riscv64 and s390x the vector-register clobbers
+  have further compiler and `-march` requirements; see
+  [@http://www.boost.org/doc/libs/release/libs/context/doc/html/context/requirements.html Boost.Context Requirements]
+  for the details.
+* Sanitizer builds require `context-impl=ucontext`; see
+  [link sanitizers Support for sanitizers]. The inline-assembly
+  implementation is therefore not used in sanitizer builds.
+
+[important The macros select both the layout of a fiber's context data and the
+code of the switch itself. Define `BOOST_USE_INLINE_ASM` for Boost.Context,
+Boost.Fiber and all translation units that use them, and define
+`BOOST_USE_TSX` for all translation units or for none. A mixed build may fail
+to link or may silently misinterpret context or floating-point state.]
+
+[heading Building]
+
+A native b2 build selects the implementation for Boost.Context and Boost.Fiber
+together:
+
+[pre
+b2 toolset=gcc context-impl=inline-asm --with-context --with-fiber
+]
+
+b2 deduces `architecture` and `address-model` from the compiler and derives
+`abi` and `binary-format` from `target-os`. A cross build names the cross
+compiler in a toolset of `user-config.jam` and passes the target properties;
+for example for riscv64:
+
+[pre
+using gcc : riscv64 : riscv64-linux-gnu-g++ ;
+
+b2 toolset=gcc-riscv64 target-os=linux architecture=riscv address-model=64 context-impl=inline-asm --with-context --with-fiber
+]
+
+Some targets need additional properties or flags:
+
+* x86_64 x32 ELF: `architecture=x86 address-model=32 abi=x32` with
+  `"cxxflags=-mx32 -march=x86-64"` and `"linkflags=-mx32 -march=x86-64"`.
+* sparc64 SysV ELF: `architecture=sparc address-model=64 instruction-set=v9`;
+  without `instruction-set` b2 passes `-mcpu=v7`, which Clang rejects.
+* For the complete table of targets, b2 properties and compiler options see
+  [@http://www.boost.org/doc/libs/release/libs/context/doc/html/context/architectures.html Boost.Context Architectures]
+  in the Boost.Context documentation.
+
+With CMake configure Boost.Context with
+`-DBOOST_CONTEXT_IMPLEMENTATION=inline-asm` (and Boost.Fiber from the same
+build, or against a Boost.Context built with that setting). The variable is
+validated against the target and compiler and defines `BOOST_USE_INLINE_ASM`
+publicly. A hand-written build has to compile Boost.Context, Boost.Fiber and
+every translation unit that uses fibers with `BOOST_USE_INLINE_ASM` defined,
+for example by adding `-DBOOST_USE_INLINE_ASM` to the compiler command line.
+
+[endsect]

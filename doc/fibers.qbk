@@ -209,6 +209,7 @@
 
 
 [include overview.qbk]
+[include inline_asm.qbk]
 [include fiber.qbk]
 [include scheduling.qbk]
 [include stack.qbk]

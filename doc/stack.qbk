@@ -290,6 +290,7 @@ as stack space which suppresses the errors.
 
 [endsect]
 
+[#sanitizers]
 [section:sanitizers Support for sanitizers]
 
 Sanitizers (GCC/Clang) are confused by the stack switches.

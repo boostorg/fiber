@@ -127,7 +127,7 @@ Boost version 1.61.0 or greater is required.
 
 
 [#implementation]
-[section Implementations: fcontext_t, ucontext_t and WinFiber]
+[section Implementations: fcontext_t, inline-asm, ucontext_t and WinFiber]
 
 __boost_fiber__ uses __cc__ from __boost_context__ as building-block.
 
@@ -139,6 +139,19 @@ performance than __ucontext__
 (the context switch takes two magnitudes of order less CPU cycles; see section
 [@http://www.boost.org/doc/libs/release/libs/context/doc/html/context/performance.html ['performance]])
 and __winfib__.
+
+
+[heading inline-asm]
+
+On supported targets with GCC 10 or newer or Clang 12 or newer, __cc__ can
+use an opt-in inline-assembly implementation selected with
+`BOOST_USE_INLINE_ASM` and b2 property `context-impl=inline-asm` (CMake
+variable `BOOST_CONTEXT_IMPLEMENTATION=inline-asm`). `jump_fcontext()` and
+`ontop_fcontext()` are emitted as GNU inline assembly at the call site instead
+of calling separately assembled functions, while `make_fcontext()` remains in
+the library. The default remains fcontext_t. See
+[link inline_asm Inline-assembly implementation] for its benefits, behaviour,
+restrictions and build instructions.
 
 
 [heading ucontext_t]
