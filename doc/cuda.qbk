@@ -100,7 +100,7 @@ streams has finished.
     std::vector< std::tuple< cudaStream_t, cudaError_t > > waitfor_all( cudaStream_t ... st);
 
     std::tuple< cudaStream_t, cudaError_t > waitfor_all( unsigned int sync_mode, cudaStream_t st);
-    std::vector< std::tuple< cudaStream_t, cudaError_t > > waitfor_all( unsigned_int sync_mode, cudaStream_t ... st);
+    std::vector< std::tuple< cudaStream_t, cudaError_t > > waitfor_all( unsigned int sync_mode, cudaStream_t ... st);
 
     }}}
 
