@@ -26,6 +26,7 @@ project /boost/fiber
 
 explicit
     [ alias boost_fiber : build//boost_fiber ]
+    [ alias boost_fiber_asio : build//boost_fiber : : : <library>/boost/asio//boost_asio_core ]
     [ alias boost_fiber_numa : build//boost_fiber_numa ]
     [ alias all : boost_fiber examples examples/numa performance/fiber performance/fiber/numa test ]
     ;

@@ -116,10 +116,24 @@ else()
   target_compile_definitions(boost_fiber_numa PUBLIC BOOST_FIBER_STATIC_LINK)
 endif()
 
+# boost_fiber_asio
+
+add_library(boost_fiber_asio INTERFACE)
+
+add_library(Boost::fiber_asio ALIAS boost_fiber_asio)
+
+target_include_directories(boost_fiber_asio INTERFACE include)
+
+target_link_libraries(boost_fiber_asio
+  INTERFACE
+    Boost::asio_core
+    Boost::fiber
+)
+
 # Install
 
 if(BOOST_SUPERPROJECT_VERSION AND NOT CMAKE_VERSION VERSION_LESS 3.13)
-  boost_install(TARGETS boost_fiber boost_fiber_numa VERSION ${BOOST_SUPERPROJECT_VERSION} HEADER_DIRECTORY include)
+  boost_install(TARGETS boost_fiber boost_fiber_numa boost_fiber_asio VERSION ${BOOST_SUPERPROJECT_VERSION} HEADER_DIRECTORY include)
 endif()
 
 # Test

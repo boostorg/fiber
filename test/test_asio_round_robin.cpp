@@ -1,0 +1,417 @@
+
+//          Copyright Oliver Kowalke 2026.
+// Distributed under the Boost Software License, Version 1.0.
+//    (See accompanying file LICENSE_1_0.txt or copy at
+//          http://www.boost.org/LICENSE_1_0.txt)
+
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <memory>
+#include <string>
+#include <system_error>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <boost/asio/bind_cancellation_slot.hpp>
+#include <boost/asio/buffer.hpp>
+#include <boost/asio/cancellation_signal.hpp>
+#include <boost/asio/error.hpp>
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/post.hpp>
+#include <boost/asio/read.hpp>
+#include <boost/asio/redirect_error.hpp>
+#include <boost/asio/steady_timer.hpp>
+#include <boost/asio/write.hpp>
+#include <boost/chrono/duration.hpp>
+#include <boost/chrono/thread_clock.hpp>
+#include <boost/system/error_code.hpp>
+#include <boost/test/unit_test.hpp>
+
+#include <boost/fiber/all.hpp>
+#include <boost/fiber/asio/algo/round_robin.hpp>
+#include <boost/fiber/asio/use_fiber.hpp>
+#include <boost/fiber/detail/one_shot_event.hpp>
+
+namespace asio = boost::asio;
+
+using asio::ip::tcp;
+using boost::fibers::asio::use_fiber;
+using boost::system::error_code;
+
+typedef boost::fibers::asio::algo::round_robin  round_robin;
+typedef std::shared_ptr< asio::io_context >     io_context_ptr;
+typedef std::chrono::milliseconds               ms;
+
+// executes fn in a new thread, that means the thread has no scheduler yet
+template< typename Fn >
+void run( Fn fn) {
+    io_context_ptr io_ctx = std::make_shared< asio::io_context >();
+    std::thread([&io_ctx,&fn](){
+        boost::fibers::use_scheduling_algorithm< round_robin >( io_ctx);
+        fn( * io_ctx);
+    }).join();
+}
+
+// CPU time consumed by the calling thread
+boost::chrono::nanoseconds cpu_time() {
+#if defined(BOOST_CHRONO_HAS_THREAD_CLOCK)
+    return boost::chrono::thread_clock::now().time_since_epoch();
+#else
+    return boost::chrono::nanoseconds{ 0 };
+#endif
+}
+
+std::thread::id thread_id() {
+    return std::this_thread::get_id();
+}
+
+// the compiler must not assume that a fiber is always executed by the same thread
+std::thread::id (* volatile current_thread_id)() = & thread_id;
+
+bool is_busy( boost::fibers::fiber_error const& ex) {
+    return std::errc::device_or_resource_busy == ex.code();
+}
+
+void test_echo() {
+    static const int clients = 20;
+    static const int messages = 50;
+    int replies = 0;
+    run([&replies]( asio::io_context & io_ctx){
+        tcp::acceptor acceptor{ io_ctx, tcp::endpoint{ asio::ip::address_v4::loopback(), 0 } };
+        const tcp::endpoint ep = acceptor.local_endpoint();
+        boost::fibers::fiber server(
+            boost::fibers::launch::post,
+            [&acceptor](){
+                std::vector< boost::fibers::fiber > sessions;
+                for ( int i = 0; i < clients; ++i) {
+                    tcp::socket s = acceptor.async_accept( use_fiber);
+                    sessions.emplace_back(
+                        boost::fibers::launch::post,
+                        []( tcp::socket s){
+                            char data[64];
+                            for (;;) {
+                                error_code ec;
+                                const std::size_t n = s.async_read_some(
+                                        asio::buffer( data), asio::redirect_error( use_fiber, ec) );
+                                if ( ec) {
+                                    // connection closed by client
+                                    break;
+                                }
+                                asio::async_write( s, asio::buffer( data, n), use_fiber);
+                            }
+                        },
+                        std::move( s) );
+                }
+                for ( boost::fibers::fiber & f : sessions) {
+                    f.join();
+                }
+            });
+        std::vector< boost::fibers::fiber > fibers;
+        for ( int i = 0; i < clients; ++i) {
+            fibers.emplace_back(
+                boost::fibers::launch::post,
+                [&io_ctx,ep,i,&replies](){
+                    tcp::socket s{ io_ctx };
+                    s.async_connect( ep, use_fiber);
+                    for ( int j = 0; j < messages; ++j) {
+                        const std::string msg = std::to_string( i) + "/" + std::to_string( j);
+                        asio::async_write( s, asio::buffer( msg), use_fiber);
+                        std::string reply( msg.size(), ' ');
+                        asio::async_read( s, asio::buffer( & reply[0], reply.size() ), use_fiber);
+                        if ( msg == reply) {
+                            ++replies;
+                        }
+                    }
+                });
+        }
+        for ( boost::fibers::fiber & f : fibers) {
+            f.join();
+        }
+        server.join();
+    });
+    BOOST_CHECK_EQUAL( clients * messages, replies);
+}
+
+void test_remote_wakeup() {
+    static const int count = 1000000;
+    int received = 0;
+    run([&received]( asio::io_context &){
+        boost::fibers::buffered_channel< int > chan{ 16 };
+        std::thread t([&chan](){
+            for ( int i = 0; i < count; ++i) {
+                chan.push( i);
+            }
+            chan.close();
+        });
+        int value = 0;
+        while ( boost::fibers::channel_op_status::success == chan.pop( value) ) {
+            if ( received == value) {
+                ++received;
+            }
+        }
+        t.join();
+    });
+    BOOST_CHECK_EQUAL( count, received);
+}
+
+void test_sleep() {
+    std::chrono::steady_clock::duration elapsed{ 0 };
+    run([&elapsed]( asio::io_context &){
+        const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+        boost::this_fiber::sleep_for( ms( 20) );
+        elapsed = std::chrono::steady_clock::now() - start;
+    });
+    BOOST_CHECK( ms( 20) <= elapsed);
+}
+
+void test_stop() {
+    int completed = 0;
+    run([&completed]( asio::io_context & io_ctx){
+        // stopped before the operation is started
+        io_ctx.stop();
+        asio::post( io_ctx, use_fiber);
+        ++completed;
+        // stopped while the thread is blocked
+        std::thread t([&io_ctx](){
+            std::this_thread::sleep_for( ms( 50) );
+            io_ctx.stop();
+        });
+        asio::steady_timer timer{ io_ctx, ms( 100) };
+        timer.async_wait( use_fiber);
+        ++completed;
+        t.join();
+    });
+    BOOST_CHECK_EQUAL( 2, completed);
+}
+
+void test_cancel() {
+    error_code ec1, ec2;
+    run([&ec1,&ec2]( asio::io_context & io_ctx){
+        asio::steady_timer timer{ io_ctx, std::chrono::hours( 1) };
+        // the handler is not executed before the fiber was suspended,
+        // that means the operation is already started
+        asio::post( io_ctx, [&timer](){ timer.cancel(); });
+        timer.async_wait( asio::redirect_error( use_fiber, ec1) );
+
+        asio::cancellation_signal sig;
+        asio::post( io_ctx, [&sig](){ sig.emit( asio::cancellation_type::all); });
+        timer.async_wait(
+                asio::redirect_error( asio::bind_cancellation_slot( sig.slot(), use_fiber), ec2) );
+    });
+    BOOST_CHECK( asio::error::operation_aborted == ec1);
+    BOOST_CHECK( asio::error::operation_aborted == ec2);
+}
+
+void test_exclusive_attach() {
+    typedef boost::fibers::algo::algorithm::ptr_t   ptr_t;
+
+    io_context_ptr io_ctx = std::make_shared< asio::io_context >();
+    ptr_t algo{ new round_robin{ io_ctx } };
+    BOOST_CHECK_EXCEPTION( ptr_t{ new round_robin{ io_ctx } }, boost::fibers::fiber_error, is_busy);
+    algo.reset();
+    BOOST_CHECK_NO_THROW( ptr_t{ new round_robin{ io_ctx } });
+}
+
+void test_reattach() {
+    int completed = 0;
+    io_context_ptr io_ctx = std::make_shared< asio::io_context >();
+    for ( int i = 0; i < 2; ++i) {
+        std::thread([io_ctx,&completed](){
+            boost::fibers::use_scheduling_algorithm< round_robin >( io_ctx);
+            asio::post( * io_ctx, use_fiber);
+            ++completed;
+        }).join();
+    }
+    BOOST_CHECK_EQUAL( 2, completed);
+}
+
+void test_foreign_io_context() {
+    static const int count = 50000;
+    io_context_ptr io_ctx[2] = {
+        std::make_shared< asio::io_context >(), std::make_shared< asio::io_context >() };
+    std::atomic< bool > finished[2] = { { false }, { false } };
+    int resumed[2] = { 0, 0 };
+    std::vector< std::thread > threads;
+    for ( int i = 0; i < 2; ++i) {
+        threads.emplace_back([&io_ctx,&finished,&resumed,i](){
+            boost::fibers::use_scheduling_algorithm< round_robin >( io_ctx[i]);
+            const std::thread::id id = current_thread_id();
+            for ( int j = 0; j < count; ++j) {
+                asio::post( * io_ctx[1 - i], use_fiber);
+                if ( current_thread_id() == id) {
+                    ++resumed[i];
+                }
+            }
+            // The other thread still needs this io_context. Its last handler
+            // that has resumed this fiber might be active too.
+            finished[i] = true;
+            while ( ! finished[1 - i]) {
+                boost::this_fiber::sleep_for( ms( 1) );
+            }
+        });
+    }
+    for ( std::thread & t : threads) {
+        t.join();
+    }
+    BOOST_CHECK_EQUAL( count, resumed[0]);
+    BOOST_CHECK_EQUAL( count, resumed[1]);
+}
+
+void test_idle() {
+    boost::chrono::nanoseconds consumed{ 0 };
+    run([&consumed]( asio::io_context &){
+        boost::fibers::promise< void > p;
+        boost::fibers::future< void > f = p.get_future();
+        std::thread t([&p](){
+            std::this_thread::sleep_for( ms( 500) );
+            p.set_value();
+        });
+        const boost::chrono::nanoseconds start = cpu_time();
+        // no outstanding asynchronous operation
+        f.wait();
+        consumed = cpu_time() - start;
+        t.join();
+    });
+    BOOST_CHECK( boost::chrono::milliseconds( 100) > consumed);
+}
+
+void test_drain() {
+    bool completed = false;
+    boost::chrono::nanoseconds consumed{ 0 };
+    io_context_ptr io_ctx = std::make_shared< asio::io_context >();
+    std::thread([&io_ctx,&completed,&consumed](){
+        boost::fibers::use_scheduling_algorithm< round_robin >( io_ctx);
+        // the thread terminates while the fiber is suspended
+        boost::fibers::fiber(
+            boost::fibers::launch::dispatch,
+            [&io_ctx,&completed,&consumed](){
+                asio::steady_timer timer{ * io_ctx, ms( 500) };
+                const boost::chrono::nanoseconds start = cpu_time();
+                timer.async_wait( use_fiber);
+                consumed = cpu_time() - start;
+                completed = true;
+            }).detach();
+#if ! defined(BOOST_WINDOWS)
+        // the scheduler is the only owner
+        io_ctx.reset();
+#endif
+    }).join();
+    BOOST_CHECK( completed);
+    BOOST_CHECK( boost::chrono::milliseconds( 100) > consumed);
+}
+
+void test_wakeup_during_poll() {
+    static const int count = 70;
+    int returned = 0;
+    run([&returned]( asio::io_context & io_ctx){
+        for ( int k = 0; k < count; ++k) {
+            // depending on the count of context switches the handler is
+            // executed by pick_next() or by suspend_until()
+            for ( int i = 0; i < k; ++i) {
+                boost::this_fiber::yield();
+            }
+            boost::fibers::detail::one_shot_event ev;
+            // the fiber is already contained in the remote ready-queue if the
+            // handler returns
+            asio::post( io_ctx, [&ev](){
+                std::thread([&ev](){ ev.signal(); }).join();
+            });
+            ev.wait();
+            ++returned;
+        }
+    });
+    BOOST_CHECK_EQUAL( count, returned);
+}
+
+void test_busy() {
+    static const int count = 10000;
+    int returned = 0;
+    run([&returned]( asio::io_context & io_ctx){
+        bool finished = false;
+        // there is always a ready fiber
+        boost::fibers::fiber busy(
+            boost::fibers::launch::post,
+            [&finished](){
+                while ( ! finished) {
+                    boost::this_fiber::yield();
+                }
+            });
+        for ( int i = 0; i < count; ++i) {
+            asio::post( io_ctx, use_fiber);
+            ++returned;
+        }
+        finished = true;
+        busy.join();
+    });
+    BOOST_CHECK_EQUAL( count, returned);
+}
+
+// there is always a ready handler
+struct repost {
+    asio::io_context    &   io_ctx;
+    bool                &   finished;
+    std::size_t         &   handlers;
+
+    void operator()() {
+        ++handlers;
+        if ( ! finished) {
+            asio::post( io_ctx, * this);
+        }
+    }
+};
+
+void test_fairness() {
+    std::size_t yields = 0, handlers = 0;
+    std::chrono::steady_clock::duration elapsed{ 0 };
+    run([&yields,&handlers,&elapsed]( asio::io_context & io_ctx){
+        bool finished = false;
+        boost::fibers::fiber busy(
+            boost::fibers::launch::post,
+            [&finished,&yields](){
+                while ( ! finished) {
+                    ++yields;
+                    boost::this_fiber::yield();
+                }
+            });
+        asio::post( io_ctx, repost{ io_ctx, finished, handlers });
+        const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+        asio::steady_timer timer{ io_ctx, ms( 50) };
+        timer.async_wait( use_fiber);
+        elapsed = std::chrono::steady_clock::now() - start;
+        finished = true;
+        busy.join();
+        // the last handler accesses variables of this function
+        asio::post( io_ctx, use_fiber);
+    });
+    BOOST_CHECK( ms( 500) > elapsed);
+    BOOST_CHECK_LT( std::size_t( 100), yields);
+    BOOST_CHECK_LT( std::size_t( 100), handlers);
+}
+
+boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
+    boost::unit_test::test_suite * test =
+        BOOST_TEST_SUITE("Boost.Fiber: asio round_robin test suite");
+
+    test->add( BOOST_TEST_CASE( & test_echo) );
+    test->add( BOOST_TEST_CASE( & test_remote_wakeup) );
+    test->add( BOOST_TEST_CASE( & test_sleep) );
+    test->add( BOOST_TEST_CASE( & test_stop) );
+    test->add( BOOST_TEST_CASE( & test_cancel) );
+    test->add( BOOST_TEST_CASE( & test_exclusive_attach) );
+#if ! defined(__MINGW32__) || defined(__clang__)
+    // MinGW GCC: the scheduler is not destroyed at thread exit, because the
+    // emulated TLS was already released
+    test->add( BOOST_TEST_CASE( & test_reattach) );
+    test->add( BOOST_TEST_CASE( & test_drain) );
+#endif
+    test->add( BOOST_TEST_CASE( & test_foreign_io_context) );
+    test->add( BOOST_TEST_CASE( & test_idle) );
+    test->add( BOOST_TEST_CASE( & test_wakeup_during_poll) );
+    test->add( BOOST_TEST_CASE( & test_busy) );
+    test->add( BOOST_TEST_CASE( & test_fairness) );
+
+    return test;
+}

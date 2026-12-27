@@ -572,7 +572,26 @@ test-suite asm :
                cxx11_template_aliases
                cxx11_thread_local
                cxx11_variadic_templates ]
-    : test_async_dispatch_asm ] ;
+    : test_async_dispatch_asm ]
+
+[ run test_one_shot_event.cpp :
+    : :
+    <context-impl>fcontext
+    [ requires cxx11_auto_declarations
+               cxx11_constexpr
+               cxx11_defaulted_functions
+               cxx11_final
+               cxx11_hdr_mutex
+               cxx11_hdr_thread
+               cxx11_hdr_tuple
+               cxx11_lambdas
+               cxx11_noexcept
+               cxx11_nullptr
+               cxx11_rvalue_references
+               cxx11_template_aliases
+               cxx11_thread_local
+               cxx11_variadic_templates ]
+    : test_one_shot_event_asm ] ;
 
 
 # tests using inline assembly
@@ -757,7 +776,14 @@ test-suite inline-asm :
     <context-impl>inline-asm
     $(only-when-inline-asm-is-supported)
     $(inline-asm-cxx11-requires)
-    : test_async_dispatch_inline_asm ] ;
+    : test_async_dispatch_inline_asm ]
+
+[ run test_one_shot_event.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_one_shot_event_inline_asm ] ;
 
 
 # tests using native API
@@ -1254,7 +1280,26 @@ test-suite native :
                cxx11_template_aliases
                cxx11_thread_local
                cxx11_variadic_templates ]
-    : test_async_dispatch_native ] ;
+    : test_async_dispatch_native ]
+
+[ run test_one_shot_event.cpp :
+    : :
+    <conditional>@native-impl
+    [ requires cxx11_auto_declarations
+               cxx11_constexpr
+               cxx11_defaulted_functions
+               cxx11_final
+               cxx11_hdr_mutex
+               cxx11_hdr_thread
+               cxx11_hdr_tuple
+               cxx11_lambdas
+               cxx11_noexcept
+               cxx11_nullptr
+               cxx11_rvalue_references
+               cxx11_template_aliases
+               cxx11_thread_local
+               cxx11_variadic_templates ]
+    : test_one_shot_event_native ] ;
 
 
 #etra tests using asm API
@@ -1536,6 +1581,60 @@ test-suite extra-native :
     : test_future_mt_dispatch_native ] ;
 
 
+# libraries required by Boost.Asio on Windows
+lib ws2_32 ;
+lib mswsock ;
+explicit ws2_32 mswsock ;
+
+# tests using class io_context
+test-suite asio :
+[ run test_asio_use_fiber.cpp :
+    : :
+    <context-impl>fcontext
+    <library>/boost/fiber//boost_fiber_asio
+    <target-os>windows:<library>ws2_32
+    <target-os>windows:<library>mswsock
+    [ requires cxx11_auto_declarations
+               cxx11_constexpr
+               cxx11_defaulted_functions
+               cxx11_final
+               cxx11_hdr_mutex
+               cxx11_hdr_thread
+               cxx11_hdr_tuple
+               cxx11_lambdas
+               cxx11_noexcept
+               cxx11_nullptr
+               cxx11_rvalue_references
+               cxx11_std_align
+               cxx11_template_aliases
+               cxx11_thread_local
+               cxx11_variadic_templates ]
+    : test_asio_use_fiber_asm ]
+
+[ run test_asio_round_robin.cpp :
+    : :
+    <context-impl>fcontext
+    <library>/boost/fiber//boost_fiber_asio
+    <target-os>windows:<library>ws2_32
+    <target-os>windows:<library>mswsock
+    [ requires cxx11_auto_declarations
+               cxx11_constexpr
+               cxx11_defaulted_functions
+               cxx11_final
+               cxx11_hdr_mutex
+               cxx11_hdr_thread
+               cxx11_hdr_tuple
+               cxx11_lambdas
+               cxx11_noexcept
+               cxx11_nullptr
+               cxx11_rvalue_references
+               cxx11_std_align
+               cxx11_template_aliases
+               cxx11_thread_local
+               cxx11_variadic_templates ]
+    : test_asio_round_robin_asm ] ;
+
+
 test-suite minimal :
     asm inline-asm native ;
 
@@ -1546,4 +1645,4 @@ explicit minmal ;
 explicit extra ;
 
 test-suite full :
-    minimal extra ;
+    minimal extra asio ;
