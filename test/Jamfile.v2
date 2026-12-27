@@ -54,6 +54,30 @@ rule native-impl ( properties * )
 }
 
 
+# inline-asm does not support every compiler and platform, ask the probe of Boost.Context
+local only-when-inline-asm-is-supported =
+    [ check-target-builds /boost/context/test//is_inline_asm_supported
+        "inline assembly context switch" : : <build>no ]
+  ;
+
+local inline-asm-cxx11-requires =
+    [ requires cxx11_auto_declarations
+               cxx11_constexpr
+               cxx11_defaulted_functions
+               cxx11_final
+               cxx11_hdr_mutex
+               cxx11_hdr_thread
+               cxx11_hdr_tuple
+               cxx11_lambdas
+               cxx11_noexcept
+               cxx11_nullptr
+               cxx11_rvalue_references
+               cxx11_template_aliases
+               cxx11_thread_local
+               cxx11_variadic_templates ]
+  ;
+
+
 # tests using assembler API
 test-suite asm :
 [ run test_fiber_post.cpp :
@@ -549,6 +573,191 @@ test-suite asm :
                cxx11_thread_local
                cxx11_variadic_templates ]
     : test_async_dispatch_asm ] ;
+
+
+# tests using inline assembly
+test-suite inline-asm :
+[ run test_fiber_post.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_fiber_post_inline_asm ]
+
+[ run test_fiber_dispatch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_fiber_dispatch_inline_asm ]
+
+[ run test_mutex_post.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_mutex_post_inline_asm ]
+
+[ run test_mutex_dispatch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_mutex_dispatch_inline_asm ]
+
+[ run test_condition_variable_any_post.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_cond_var_any_post_inline_asm ]
+
+[ run test_condition_variable_any_dispatch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_cond_var_any_dispatch_inline_asm ]
+
+[ run test_condition_variable_post.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_cond_var_post_inline_asm ]
+
+[ run test_condition_variable_dispatch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_cond_var_dispatch_inline_asm ]
+
+[ run test_barrier_post.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_barrier_post_inline_asm ]
+
+[ run test_barrier_dispatch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_barrier_dispatch_inline_asm ]
+
+[ run test_buffered_channel_post.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_buf_channel_post_inline_asm ]
+
+[ run test_buffered_channel_dispatch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_buf_channel_dispatch_inline_asm ]
+
+[ run test_unbuffered_channel_post.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_unbuf_channel_post_inline_asm ]
+
+[ run test_unbuffered_channel_dispatch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_unbuf_channel_dispatch_inline_asm ]
+
+[ run test_fss_post.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_fss_post_inline_asm ]
+
+[ run test_fss_dispatch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_fss_dispatch_inline_asm ]
+
+[ run test_promise_post.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_promise_post_inline_asm ]
+
+[ run test_promise_dispatch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_promise_dispatch_inline_asm ]
+
+[ run test_future_post.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_future_post_inline_asm ]
+
+[ run test_future_dispatch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_future_dispatch_inline_asm ]
+
+[ run test_shared_future_post.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_shared_future_post_inline_asm ]
+
+[ run test_shared_future_dispatch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_shared_future_dispatch_inline_asm ]
+
+[ run test_packaged_task_post.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_packaged_task_post_inline_asm ]
+
+[ run test_packaged_task_dispatch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_packaged_task_dispatch_inline_asm ]
+
+[ run test_async_post.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_async_post_inline_asm ]
+
+[ run test_async_dispatch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_async_dispatch_inline_asm ] ;
 
 
 # tests using native API
@@ -1165,6 +1374,51 @@ test-suite extra-asm :
     : test_future_mt_dispatch_asm ] ;
 
 
+# extra tests using inline assembly
+test-suite extra-inline-asm :
+[ run test_mutex_mt_post.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_mutex_mt_post_inline_asm ]
+
+[ run test_mutex_mt_dispatch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_mutex_mt_dispatch_inline_asm ]
+
+[ run test_condition_mt_post.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_condition_mt_post_inline_asm ]
+
+[ run test_condition_mt_dispatch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_condition_mt_dispatch_inline_asm ]
+
+[ run test_future_mt_post.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_future_mt_post_inline_asm ]
+
+[ run test_future_mt_dispatch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_future_mt_dispatch_inline_asm ] ;
+
+
 #etra tests using native API
 test-suite extra-native :
 [ run test_mutex_mt_post.cpp :
@@ -1283,10 +1537,10 @@ test-suite extra-native :
 
 
 test-suite minimal :
-    asm native ;
+    asm inline-asm native ;
 
 test-suite extra :
-    extra-asm extra-native ;
+    extra-asm extra-inline-asm extra-native ;
 
 explicit minmal ;
 explicit extra ;
