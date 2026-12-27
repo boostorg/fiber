@@ -35,18 +35,3 @@ exe skynet_join :
 
 exe skynet_detach :
     skynet_detach.cpp ;
-
-exe skynet_shared_join :
-    skynet_shared_join.cpp ;
-
-exe skynet_shared_detach :
-    skynet_shared_detach.cpp ;
-
-exe skynet_stealing_join :
-    skynet_stealing_join.cpp ;
-
-exe skynet_stealing_detach :
-    skynet_stealing_detach.cpp ;
-
-exe skynet_stealing_async :
-    skynet_stealing_async.cpp ;

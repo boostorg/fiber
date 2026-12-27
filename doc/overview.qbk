@@ -66,25 +66,19 @@ same thread to run. When the operation has completed, the suspended fiber
 resumes, without having to explicitly save or restore its state. Its local
 stack variables persist across the call.
 
-A fiber can be migrated from one thread to another, though the library does
-not do this by default. It is possible for you to supply a custom scheduler
-that migrates fibers between threads. You may specify custom fiber properties
-to help your scheduler decide which fibers are permitted to migrate. Please
-see [link migration Migrating fibers between threads] and [link custom
-Customization] for more details.
+In order to use multiple cores, launch fibers on several threads. The fibers of
+different threads can synchronize and exchange data. Please see [link migration
+Fibers and Threads] for more details.
 
-__boost_fiber__ allows to [*`multiplex fibers across multiple cores`] (see
-__numa_work_stealing__).
-
-A fiber launched on a particular thread continues running on that thread
-unless migrated. It might be unblocked (see [link blocking Blocking] below) by
-some other thread, but that only transitions the fiber from ["blocked] to
-["ready] on its current thread [mdash] it does not cause the fiber to
-resume on the thread that unblocked it.
+A fiber launched on a particular thread continues running on that thread: the
+library does not migrate fibers between threads. It might be unblocked (see
+[link blocking Blocking] below) by some other thread, but that only transitions
+the fiber from ["blocked] to ["ready] on its current thread [mdash] it does not
+cause the fiber to resume on the thread that unblocked it.
 
 [#thread_local_storage]
 [heading thread-local storage]
-Unless migrated, a fiber may access thread-local storage; however that storage
+A fiber may access thread-local storage; however that storage
 will be shared among all fibers running on the same thread. For fiber-local
 storage, please see __fsp__.
 

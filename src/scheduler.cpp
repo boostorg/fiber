@@ -372,23 +372,6 @@ scheduler::attach_worker_context( context * ctx) noexcept {
     // an attached context must belong at least to worker-queue
 }
 
-void
-scheduler::detach_worker_context( context * ctx) noexcept {
-    BOOST_ASSERT( nullptr != ctx);
-    BOOST_ASSERT( ! ctx->ready_is_linked() );
-#if ! defined(BOOST_FIBERS_NO_ATOMICS)
-    BOOST_ASSERT( ! ctx->remote_ready_is_linked() );
-#endif
-    BOOST_ASSERT( ! ctx->sleep_is_linked() );
-    BOOST_ASSERT( ! ctx->terminated_is_linked() );
-    BOOST_ASSERT( ctx->worker_is_linked() );
-    BOOST_ASSERT( ! ctx->is_context( type::pinned_context) );
-    ctx->worker_unlink();
-    BOOST_ASSERT( ! ctx->worker_is_linked() );
-    ctx->scheduler_ = nullptr;
-    // a detached context must not belong to any queue
-}
-
 }}
 
 #ifdef BOOST_HAS_ABI_HEADERS

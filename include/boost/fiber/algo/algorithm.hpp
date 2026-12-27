@@ -120,8 +120,8 @@ struct algorithm_with_properties : public algorithm_with_properties_base {
             super::set_properties( ctx, props);
         }
         // Set algo_ again every time this fiber becomes READY. That
-        // handles the case of a fiber migrating to a new thread with a new
-        // algorithm subclass instance.
+        // handles the case that the algorithm of this thread was replaced
+        // by a new algorithm subclass instance.
         props->set_algorithm( this);
 
         // Okay, now forward the call to subclass override.

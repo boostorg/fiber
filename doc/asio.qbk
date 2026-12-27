@@ -175,10 +175,11 @@ The call throws in two further cases, even if a token adapter is used:
 
 `use_fiber` works with each scheduler. A fiber that waits for an operation still
 belongs to its thread, even if a different thread executes the completion
-handler: the handler passes the fiber to the scheduler that owns it.
-__asio_round_robin__ never migrates a fiber, so the fiber continues in the same
-thread. A scheduler that [link migration migrates ready fibers], for instance
-__work_stealing__, might resume it in another thread.
+handler: the handler passes the fiber to the scheduler that owns it, and the fiber
+continues in the same thread (see [link migration Fibers and Threads]). Therefore
+code that uses `thread_local` variables can wait for operations. But the variables
+are shared by all fibers of the thread, so other fibers might modify them in the
+meantime.
 
 Only __asio_round_robin__ executes completion handlers. With another scheduler a
 different thread has to run the `io_context`:

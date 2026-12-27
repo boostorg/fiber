@@ -8,7 +8,6 @@
 #ifndef BOOST_FIBERS_NUMA_H
 #define BOOST_FIBERS_NUMA_H
 
-#include <boost/fiber/numa/algo/work_stealing.hpp>
 #include <boost/fiber/numa/pin_thread.hpp>
 #include <boost/fiber/numa/topology.hpp>
 

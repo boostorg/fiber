@@ -26,8 +26,6 @@ message(STATUS "Boost.Fiber: NUMA target OS is ${BOOST_FIBER_NUMA_TARGET_OS}")
 add_library(boost_fiber
   src/algo/algorithm.cpp
   src/algo/round_robin.cpp
-  src/algo/shared_work.cpp
-  src/algo/work_stealing.cpp
   src/barrier.cpp
   src/condition_variable.cpp
   src/context.cpp
@@ -86,7 +84,6 @@ endif()
 
 add_library(boost_fiber_numa
   ${NUMA_SOURCES}
-  src/numa/algo/work_stealing.cpp
 )
 
 add_library(Boost::fiber_numa ALIAS boost_fiber_numa)
@@ -97,9 +94,7 @@ target_link_libraries(boost_fiber_numa
   PUBLIC
     Boost::assert
     Boost::config
-    Boost::context
     Boost::fiber
-    Boost::smart_ptr
   PRIVATE
     Boost::algorithm
     Boost::filesystem

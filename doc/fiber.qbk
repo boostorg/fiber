@@ -481,7 +481,6 @@ while additionally allowing the stack allocator to be specified and the scheduli
 [variablelist
 [[Returns:] [`true` if scheduler has fibers ready to run.]]
 [[Throws:] [Nothing]]
-[[Note:] [Can be used for work-stealing to find an idle scheduler.]]
 ]
 
 [endsect] [/ section Class fiber]

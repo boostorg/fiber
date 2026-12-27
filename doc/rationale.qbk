@@ -90,15 +90,14 @@ See also [link condition_variable_spurious_wakeups No Spurious Wakeups].
 
 [heading migrating fibers between threads]
 
-Support for migrating fibers between threads has been integrated. The
-user-defined scheduler must call __context_detach__ on a fiber-context on the
-source thread and __context_attach__ on the destination thread, passing the
-fiber-context to migrate. (For more information about custom schedulers, see
-[link custom Customization].)
-Examples `work_sharing` and `work_stealing` in directory `examples` might be
-used as a blueprint.
+Fibers are not migrated between threads. The compiler may keep the address of a
+`thread_local` variable while a function is suspended. After a migration the
+function would access the variable of another thread.
+Therefore the schedulers `shared_work`, `work_stealing` and
+`numa::work_stealing` and the member function `context::detach()` have been
+removed.
 
-See also [link migration Migrating fibers between threads].
+See also [link migration Fibers and Threads].
 
 
 [heading support for Boost.Asio]

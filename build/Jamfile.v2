@@ -59,8 +59,6 @@ rule numa ( properties * )
 lib boost_fiber
     : algo/algorithm.cpp
       algo/round_robin.cpp
-      algo/shared_work.cpp
-      algo/work_stealing.cpp
       barrier.cpp
       condition_variable.cpp
       context.cpp
@@ -135,7 +133,6 @@ explicit numa_sources ;
 
 lib boost_fiber_numa
     : numa_sources
-      numa/algo/work_stealing.cpp
     :
     <conditional>@numa
     <library>boost_fiber

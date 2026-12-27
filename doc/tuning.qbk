@@ -32,31 +32,19 @@ allocator.
 
 The fibers in a thread are coordinated by a fiber manager. Fibers trade control
 cooperatively, rather than preemptively.
-Depending on the work-load several strategies of scheduling the fibers are
-possible [footnote 1024cores.net:
-[@http://www.1024cores.net/home/scalable-architecture/task-scheduling-strategies Task Scheduling Strategies]]
-that can be implemented on behalf of __algo__.
+Depending on the work-load several strategies of scheduling the fibers of a
+thread are possible that can be implemented on behalf of __algo__.
 
-* work-stealing: ready fibers are hold in a local queue, when the
-  fiber-scheduler's local queue runs out of ready fibers, it randomly
-  selects another fiber-scheduler and tries to steal a ready fiber from the
-  victim (implemented in __work_stealing__ and __numa_work_stealing__)
+A scheduler can not balance the load between threads, because a fiber is always
+resumed by the same thread (see [link migration Fibers and Threads]). Distribute
+tasks instead [footnote 1024cores.net:
+[@http://www.1024cores.net/home/scalable-architecture/task-scheduling-strategies Task Scheduling Strategies]]:
 
-* work-requesting: ready fibers are hold in a local queue, when the
-  fiber-scheduler's local queue runs out of ready fibers, it randomly
-  selects another fiber-scheduler and requests for a ready fibers, the victim
-  fiber-scheduler sends a ready-fiber back
+* work-sharing: the threads take tasks from a common queue, for instance a
+  [template_link buffered_channel] (see [link worker Running with worker threads])
 
-* work-sharing: ready fibers are hold in a global queue, fiber-scheduler
-  concurrently push and pop ready fibers to/from the global queue
-  (implemented in __shared_work__)
-
-* work-distribution: fibers that became ready are proactively distributed to
-  idle fiber-schedulers or fiber-schedulers with low load
-
-* work-balancing: a dedicated (helper) fiber-scheduler periodically collects
- information about all fiber-scheduler running in other threads and
- re-distributes ready fibers among them
+* work-distribution: tasks are proactively distributed to idle threads or threads
+  with low load, for instance through one channel per thread
 
 
 [heading TTAS locks]
@@ -120,8 +108,8 @@ are disabled.]
 [heading NUMA systems]
 
 Modern multi-socket systems are usually designed as [link numa NUMA systems].
-A suitable fiber scheduler like __numa_work_stealing__ reduces 
-remote memory access (latency).
+Pinning the threads to logical cpus and allocating the data of the fibers on the
+NUMA-node of their thread reduces remote memory access (latency).
 
 
 [heading Parameters]

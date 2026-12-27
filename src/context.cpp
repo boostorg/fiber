@@ -323,9 +323,8 @@ context::schedule( context * ctx) noexcept {
     BOOST_ASSERT( nullptr != get_scheduler() );
     BOOST_ASSERT( nullptr != ctx->get_scheduler() );
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
-    // FIXME: comparing scheduler address' must be synchronized?
-    //        what if ctx is migrated between threads
-    //        (other scheduler assigned)
+    // the scheduler of a context never changes, because
+    // fibers are not migrated between threads
     if ( scheduler_ == ctx->get_scheduler() ) {
         // local
         get_scheduler()->schedule( ctx);
@@ -418,12 +417,6 @@ void
 context::sleep_unlink() noexcept {
     BOOST_ASSERT( sleep_is_linked() );
     sleep_hook_.unlink();
-}
-
-void
-context::detach() noexcept {
-    BOOST_ASSERT( context::active() != this);
-    get_scheduler()->detach_worker_context( this);
 }
 
 void

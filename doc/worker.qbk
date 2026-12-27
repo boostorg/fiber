@@ -55,7 +55,8 @@ fibers of the worker thread have been terminated.
 
 Tasks can be transferred via channels. The worker thread runs a pool of fibers
 that dequeue and executed tasks from the channel. The termination is signalled via
-closing the channel.
+closing the channel. Several worker threads can share one channel: a thread
+without work takes the next task.
 
         using task = std::function<void()>;
         boost::fibers::buffered_channel<task> ch{1024};
@@ -83,33 +84,6 @@ closing the channel.
         ...
         // signal termination
         ch.close();
-        worker.join();
-
-
-An alternative is to use a work-stealing scheduler. This kind of scheduling
-algorithm a worker thread steals fibers from the ready-queue of other worker
-threads if its own ready-queue is empty.
-
-[note Wait till all worker threads have registered the work-stealing scheduling
-algorithm.]
-
-        boost::fibers::mutex mtx;
-        boost::fibers::condition_variable_any cv;
-        // start wotrker-thread first
-        auto worker = std::thread(
-                [&mtx,&cv]{
-                    boost::fibers::use_scheduling_algorithm<boost::fibers::algo::work_stealing>(2);
-                    mtx.lock();
-                    // suspend main-fiber from the worker thread
-                    cv.wait(mtx);
-                    mtx.unlock();
-                });
-        boost::fibers::use_scheduling_algorithm<boost::fibers::algo::work_stealing>(2);
-        // create fibers with tasks
-        boost::fibers::fiber f{[]{ ... }};
-        ...
-        // signal termination
-        cv.notify_all();
         worker.join();
 
 

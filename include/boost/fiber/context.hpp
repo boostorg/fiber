@@ -365,8 +365,7 @@ public:
 
     void sleep_unlink() noexcept;
 
-    void detach() noexcept;
-
+    // the context belongs to the scheduler of this thread till it is destroyed
     void attach( context *) noexcept;
 
     #if !defined(BOOST_EMBTC)

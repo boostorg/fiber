@@ -148,8 +148,6 @@ public:
     void attach_dispatcher_context( intrusive_ptr< context >) noexcept;
 
     void attach_worker_context( context *) noexcept;
-
-    void detach_worker_context( context *) noexcept;
 };
 
 }}

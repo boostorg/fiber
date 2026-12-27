@@ -115,48 +115,36 @@ The example shows that the systems consists out of 2 NUMA-nodes, to each NUMA-no
 A NUMA-node has always a distance `10` to itself (lowest possible value).[br]
 The position in the array corresponds with the NUMA-node ID.
 
-Some work-loads benefit from pinning threads to a logical cpus. For instance scheduling
-algorithm __numa_work_stealing__ pins the thread that runs the fiber scheduler to
-a logical cpu. This prevents the operating system scheduler to move the thread to another
-logical cpu that might run other fiber scheduler(s) or migrating the thread to a logical
-cpu part of another NUMA-node.
+Some work-loads benefit from pinning threads to a logical cpus. This prevents the
+operating system scheduler to move the thread to another logical cpu that might run
+other fiber scheduler(s) or migrating the thread to a logical cpu part of another
+NUMA-node.
 
-        void thread( std::uint32_t cpu_id, std::uint32_t node_id, std::vector< boost::fibers::numa::node > const& topo) {
-            // thread registers itself at work-stealing scheduler
-            boost::fibers::use_scheduling_algorithm< boost::fibers::numa::algo::work_stealing >( cpu_id, node_id, topo);
+        void thread( std::uint32_t cpu_id) {
+            // pin this thread to the logical cpu
+            boost::fibers::numa::pin_thread( cpu_id);
+            // launch fibers, this thread executes them
             ...
         }
 
         // evaluate the NUMA topology
         std::vector< boost::fibers::numa::node > topo = boost::fibers::numa::topology();
-        // start-thread runs on NUMA-node `0`
-        auto node = topo[0];
-        // start-thread is pinnded to first cpu ID in the list of logical cpus of NUMA-node `0`
-        auto start_cpu_id = * node.logical_cpus.begin();
-        // start worker-threads first
         std::vector< std::thread > threads;
-        for ( auto & node : topo) {
+        for ( auto const& node : topo) {
             for ( std::uint32_t cpu_id : node.logical_cpus) {
-                // exclude start-thread
-                if ( start_cpu_id != cpu_id) {
-                    // spawn thread
-                    threads.emplace_back( thread, cpu_id, node.id, std::cref( topo) );
-                }
+                // spawn thread
+                threads.emplace_back( thread, cpu_id);
             }
         }
-        // start-thread registers itself on work-stealing scheduler
-        boost::fibers::use_scheduling_algorithm< boost::fibers::numa::algo::work_stealing >( start_cpu_id, node.id, topo);
-        ...
+        for ( std::thread & t : threads) {
+            t.join();
+        }
 
 The example evaluates the NUMA topology with `boost::fibers::numa::topology()`
-and spawns for each logical cpu a thread. Each spawned thread installs the
-NUMA-aware work-stealing scheduler. The scheduler pins the thread to the
-logical cpu that was specified at construction.[br]
-If the local queue of one thread runs out of ready fibers, the thread tries to
-steal a ready fiber from another thread running at logical cpu that belong to
-the same NUMA-node (local memory access). If no fiber could be stolen, the
-thread tries to steal fibers from logical cpus part of other NUMA-nodes (remote
-memory access).
+and spawns for each logical cpu a thread that is pinned to this logical cpu.[br]
+A fiber is always executed by the same thread (see [link migration Fibers and
+Threads]). Because the thread is pinned, the fiber also stays on the same NUMA-node:
+its memory access is local if its data are allocated on this NUMA-node.
 
 
 [heading Synopsis]
@@ -179,17 +167,6 @@ memory access).
 
     void pin_thread( std::uint32_t);
     void pin_thread( std::uint32_t, std::thread::native_handle_type);
-
-    }}}
-
-    #include <boost/fiber/numa/algo/work_stealing.hpp>
-
-    namespace boost {
-    namespace fibers {
-    namespace numa {
-    namespace algo {
-
-    class work_stealing;
 
     }}}
 
@@ -293,120 +270,5 @@ The second variant pins the thread with the native ID `h` to logical cpu with ID
 [[Throws:] [`system_error`]]
 ]
 
-
-[ns_class_heading numa..work_stealing]
-
-This class implements __algo__; the thread running this scheduler is pinned to the given
-logical cpu. If the local ready-queue runs out of ready fibers, ready fibers are stolen
-from other schedulers that run on logical cpus that belong to the same NUMA-node (local
-memory access).[br]
-If no ready fibers can be stolen from the local NUMA-node, the algorithm selects
-schedulers running on other NUMA-nodes (remote memory access).[br]
-The victim scheduler (from which a ready fiber is stolen) is selected at random.
-
-        #include <boost/fiber/numa/algo/work_stealing.hpp>
-
-        namespace boost {
-        namespace fibers {
-        namespace numa {
-        namespace algo {
-
-        class work_stealing : public algorithm {
-        public:
-            work_stealing( std::uint32_t cpu_id,
-                           std::uint32_t node_id,
-                           std::vector< boost::fibers::numa::node > const& topo,
-                           bool suspend = false);
-
-            work_stealing( work_stealing const&) = delete;
-            work_stealing( work_stealing &&) = delete;
-
-            work_stealing & operator=( work_stealing const&) = delete;
-            work_stealing & operator=( work_stealing &&) = delete;
-
-            virtual void awakened( context *) noexcept;
-
-            virtual context * pick_next() noexcept;
-
-            virtual bool has_ready_fibers() const noexcept;
-
-            virtual void suspend_until( std::chrono::steady_clock::time_point const&) noexcept;
-
-            virtual void notify() noexcept;
-        };
-
-        }}}}
-
-[heading Constructor]
-
-        work_stealing( std::uint32_t cpu_id, std::uint32_t node_id,
-                       std::vector< boost::fibers::numa::node > const& topo,
-                       bool suspend = false);
-
-[variablelist
-[[Effects:] [Constructs work-stealing scheduling algorithm. The thread is pinned to logical cpu with ID
-`cpu_id`. If local ready-queue runs out of ready fibers, ready fibers are stolen from other schedulers
-using `topology` (represents the NUMA-topology of the system).]]
-[[Throws:] [`system_error`]]
-[[Note:][If `suspend` is set to `true`, then the scheduler suspends if no ready fiber could be stolen.
-The scheduler will by woken up if a sleeping fiber times out or it was notified from remote (other thread or
-fiber scheduler).]]
-]
-
-[ns_member_heading numa..work_stealing..awakened]
-
-        virtual void awakened( context * f) noexcept;
-
-[variablelist
-[[Effects:] [Enqueues fiber `f` onto the shared ready queue.]]
-[[Throws:] [Nothing.]]
-]
-
-[ns_member_heading numa..work_stealing..pick_next]
-
-        virtual context * pick_next() noexcept;
-
-[variablelist
-[[Returns:] [the fiber at the head of the ready queue, or `nullptr` if the
-queue is empty.]]
-[[Throws:] [Nothing.]]
-[[Note:] [Placing ready fibers onto the tail of the shared queue, and returning them
-from the head of that queue, shares the thread between ready fibers in
-round-robin fashion.]]
-]
-
-[ns_member_heading numa..work_stealing..has_ready_fibers]
-
-        virtual bool has_ready_fibers() const noexcept;
-
-[variablelist
-[[Returns:] [`true` if scheduler has fibers ready to run.]]
-[[Throws:] [Nothing.]]
-]
-
-[ns_member_heading numa..work_stealing..suspend_until]
-
-        virtual void suspend_until( std::chrono::steady_clock::time_point const& abs_time) noexcept;
-
-[variablelist
-[[Effects:] [Informs `work_stealing` that no ready fiber will be available until
-time-point `abs_time`. This implementation blocks in
-[@http://en.cppreference.com/w/cpp/thread/condition_variable/wait_until
-`std::condition_variable::wait_until()`].]]
-[[Throws:] [Nothing.]]
-]
-
-[ns_member_heading numa..work_stealing..notify]
-
-        virtual void notify() noexcept = 0;
-
-[variablelist
-[[Effects:] [Wake up a pending call to [member_link
-work_stealing..suspend_until], some fibers might be ready. This implementation
-wakes `suspend_until()` via
-[@http://en.cppreference.com/w/cpp/thread/condition_variable/notify_all
-`std::condition_variable::notify_all()`].]]
-[[Throws:] [Nothing.]]
-]
 
 [endsect]
