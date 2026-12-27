@@ -3,11 +3,16 @@
 //    (See accompanying file LICENSE_1_0.txt or copy at
 //          http://www.boost.org/LICENSE_1_0.txt)
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdlib>
+#include <cstring>
+#include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
+#include <stdexcept>
 #include <iostream>
 #include <string>
 
@@ -15,10 +20,11 @@
 #include <boost/utility.hpp>
 
 #include <boost/fiber/all.hpp>
-#include "../round_robin.hpp"
-#include "../yield.hpp"
+#include <boost/fiber/asio/algo/round_robin.hpp>
+#include <boost/fiber/asio/use_fiber.hpp>
 
 using boost::asio::ip::tcp;
+using boost::fibers::asio::use_fiber;
 
 const std::size_t max_length = 1024;
 
@@ -152,7 +158,7 @@ public:
             boost::asio::async_read(
                     socket_,
                     boost::asio::buffer( data_),
-                    boost::fibers::asio::yield()[ec]);
+                    boost::asio::redirect_error( use_fiber, ec) );
             if ( ec) {
                 throw std::runtime_error("no queue from subscriber");
             }
@@ -182,7 +188,7 @@ public:
                 boost::asio::async_write(
                         socket_,
                         boost::asio::buffer( data, data.size() ),
-                        boost::fibers::asio::yield()[ec]);
+                        boost::asio::redirect_error( use_fiber, ec) );
                 if ( ec == boost::asio::error::eof) {
                     break; //connection closed cleanly by peer
                 } else if ( ec) {
@@ -257,7 +263,7 @@ public:
             boost::asio::async_read(
                     socket_,
                     boost::asio::buffer( data),
-                    boost::fibers::asio::yield()[ec]);
+                    boost::asio::redirect_error( use_fiber, ec) );
             if ( ec) {
                 throw std::runtime_error("no queue from publisher");
             }
@@ -274,7 +280,7 @@ public:
                 boost::asio::async_read(
                         socket_,
                         boost::asio::buffer( data),
-                        boost::fibers::asio::yield()[ec]); 
+                        boost::asio::redirect_error( use_fiber, ec) );
                 if ( ec == boost::asio::error::eof) {
                     break; //connection closed cleanly by peer
                 } else if ( ec) {
@@ -317,8 +323,8 @@ void accept_publisher( std::shared_ptr< boost::asio::io_context > const& io_cont
         // connection was established, after returning from this function a new client (publisher)
         // is connected
         acceptor.async_accept(
-                new_publisher_session->socket(), 
-                boost::fibers::asio::yield()[ec]);
+                new_publisher_session->socket(),
+                boost::asio::redirect_error( use_fiber, ec) );
         if ( ! ec) {
             // run the new publisher in its own fiber (one fiber for one client)
             boost::fibers::fiber(
@@ -345,8 +351,8 @@ void accept_subscriber( std::shared_ptr< boost::asio::io_context > const& io_con
         // connection was established, after returning from this function a new client (subscriber)
         // is connected
         acceptor.async_accept(
-                new_subscriber_session->socket(), 
-                boost::fibers::asio::yield()[ec]);
+                new_subscriber_session->socket(),
+                boost::asio::redirect_error( use_fiber, ec) );
         if ( ! ec) {
             // run the new subscriber in its own fiber (one fiber for one client)
             boost::fibers::fiber(
@@ -361,17 +367,20 @@ int main( int argc, char* argv[]) {
         // create io_context for async. I/O
         std::shared_ptr< boost::asio::io_context > io_context = std::make_shared< boost::asio::io_context >();
         // register asio scheduler
-        boost::fibers::use_scheduling_algorithm< boost::fibers::asio::round_robin >( io_context);
+        // this thread executes the fibers and the completion handlers of io_context
+        boost::fibers::use_scheduling_algorithm< boost::fibers::asio::algo::round_robin >( io_context);
         // registry for queues and its subscription
         registry reg;
         // create an acceptor for publishers, run it as fiber
-        boost::fibers::fiber(
-            accept_publisher, std::ref( io_context), 9997, std::ref( reg) ).detach();
+        boost::fibers::fiber publishers(
+            accept_publisher, std::ref( io_context), 9997, std::ref( reg) );
         // create an acceptor for subscribers, run it as fiber
-        boost::fibers::fiber(
-            accept_subscriber, std::ref( io_context), 9998, std::ref( reg) ).detach();
-        // dispatch
-        io_context->run();
+        boost::fibers::fiber subscribers(
+            accept_subscriber, std::ref( io_context), 9998, std::ref( reg) );
+        // the scheduler drives io_context while the main fiber waits,
+        // the application must not call io_context::run()
+        publishers.join();
+        subscribers.join();
         return EXIT_SUCCESS;
     } catch ( std::exception const& e) {
         std::cerr << "Exception: " << e.what() << "\n";

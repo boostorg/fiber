@@ -6,26 +6,28 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <functional>
 #include <iomanip>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <sstream>
+#include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include <boost/asio.hpp>
-#include <boost/shared_ptr.hpp>
 
 #include <boost/fiber/all.hpp>
-#include "round_robin.hpp"
-#include "yield.hpp"
+#include <boost/fiber/asio/algo/round_robin.hpp>
+#include <boost/fiber/asio/use_fiber.hpp>
 
 using boost::asio::ip::tcp;
+using boost::fibers::asio::use_fiber;
 
 const int max_length = 1024;
-
-typedef boost::shared_ptr< tcp::socket > socket_ptr;
 
 const char* const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -119,29 +121,25 @@ void print( T const&... args ) {
 /*****************************************************************************
 *   fiber function per server connection
 *****************************************************************************/
-void session( socket_ptr sock) {
+void session( tcp::socket sock) {
     try {
         for (;;) {
             char data[max_length];
             boost::system::error_code ec;
-            std::size_t length = sock->async_read_some(
+            std::size_t length = sock.async_read_some(
                     boost::asio::buffer( data),
-                    boost::fibers::asio::yield()[ec]);
+                    boost::asio::redirect_error( use_fiber, ec) );
             if ( ec == boost::asio::error::eof) {
                 break; //connection closed cleanly by peer
             } else if ( ec) {
                 throw boost::system::system_error( ec); //some other error
             }
             print( tag(), ": handled: ", std::string(data, length));
+            // throws system_error in the case of an error
             boost::asio::async_write(
-                    * sock,
+                    sock,
                     boost::asio::buffer( data, length),
-                    boost::fibers::asio::yield()[ec]);
-            if ( ec == boost::asio::error::eof) {
-                break; //connection closed cleanly by peer
-            } else if ( ec) {
-                throw boost::system::system_error( ec); //some other error
-            }
+                    use_fiber);
         }
         print( tag(), ": connection closed");
     } catch ( std::exception const& ex) {
@@ -152,65 +150,52 @@ void session( socket_ptr sock) {
 /*****************************************************************************
 *   listening server
 *****************************************************************************/
-void server( std::shared_ptr< boost::asio::io_context > const& io_ctx, tcp::acceptor & a) {
+void server( tcp::acceptor & a) {
     print( tag(), ": echo-server started");
     try {
         for (;;) {
-            socket_ptr socket( new tcp::socket( * io_ctx) );
-            boost::system::error_code ec;
-            a.async_accept(
-                    * socket,
-                    boost::fibers::asio::yield()[ec]);
-            if ( ec) {
-                throw boost::system::system_error( ec); //some other error
-            } else {
-                boost::fibers::fiber( session, socket).detach();
-            }
+            // throws system_error after the acceptor has been closed
+            tcp::socket socket = a.async_accept( use_fiber);
+            boost::fibers::fiber( session, std::move( socket) ).detach();
         }
     } catch ( std::exception const& ex) {
         print( tag(), ": caught exception : ", ex.what());
     }
-    io_ctx->stop();
     print( tag(), ": echo-server stopped");
 }
 
 /*****************************************************************************
 *   fiber function per client
 *****************************************************************************/
-void client( std::shared_ptr< boost::asio::io_context > const& io_ctx, tcp::acceptor & a,
+void client( boost::asio::io_context & io_ctx, tcp::acceptor & a,
              boost::fibers::barrier& barrier, unsigned iterations) {
     print( tag(), ": echo-client started");
-    for (unsigned count = 0; count < iterations; ++count) {
-        tcp::resolver resolver( * io_ctx);
-        tcp::resolver::results_type results = resolver.resolve( tcp::v4(), "127.0.0.1", "9999");
-        tcp::socket s( * io_ctx);
-        boost::asio::connect( s, results);
-        for (unsigned msg = 0; msg < 1; ++msg) {
-            std::ostringstream msgbuf;
-            msgbuf << "from " << fiber_names.lookup() << " " << count << "." << msg;
-            std::string message(msgbuf.str());
-            print( tag(), ": Sending: ", message);
-            boost::system::error_code ec;
-            boost::asio::async_write(
-                    s,
-                    boost::asio::buffer( message),
-                    boost::fibers::asio::yield()[ec]);
-            if ( ec == boost::asio::error::eof) {
-                return; //connection closed cleanly by peer
-            } else if ( ec) {
-                throw boost::system::system_error( ec); //some other error
+    try {
+        for (unsigned count = 0; count < iterations; ++count) {
+            tcp::resolver resolver( io_ctx);
+            tcp::resolver::results_type results = resolver.async_resolve(
+                    tcp::v4(), "127.0.0.1", "9999", use_fiber);
+            tcp::socket s( io_ctx);
+            boost::asio::async_connect( s, results, use_fiber);
+            for (unsigned msg = 0; msg < 1; ++msg) {
+                std::ostringstream msgbuf;
+                msgbuf << "from " << fiber_names.lookup() << " " << count << "." << msg;
+                std::string message(msgbuf.str());
+                print( tag(), ": Sending: ", message);
+                boost::asio::async_write(
+                        s,
+                        boost::asio::buffer( message),
+                        use_fiber);
+                char reply[max_length];
+                size_t reply_length = s.async_read_some(
+                        boost::asio::buffer( reply, max_length),
+                        use_fiber);
+                print( tag(), ": Reply  : ", std::string( reply, reply_length));
             }
-            char reply[max_length];
-            size_t reply_length = s.async_read_some(
-                    boost::asio::buffer( reply, max_length),
-                    boost::fibers::asio::yield()[ec]);
-            if ( ec == boost::asio::error::eof) {
-                return; //connection closed cleanly by peer
-            } else if ( ec) {
-                throw boost::system::system_error( ec); //some other error
-            }
-            print( tag(), ": Reply  : ", std::string( reply, reply_length));
         }
+    } catch ( std::exception const& ex) {
+        // an exception must not leave the fiber function
+        print( tag(), ": caught exception : ", ex.what());
     }
     // done with all iterations, wait for rest of client fibers
     if ( barrier.wait()) {
@@ -227,30 +212,30 @@ void client( std::shared_ptr< boost::asio::io_context > const& io_ctx, tcp::acce
 *****************************************************************************/
 int main( int argc, char* argv[]) {
     try {
-//[asio_rr_setup
+        // this thread executes the fibers and the completion handlers of io_ctx
         std::shared_ptr< boost::asio::io_context > io_ctx = std::make_shared< boost::asio::io_context >();
-        boost::fibers::use_scheduling_algorithm< boost::fibers::asio::round_robin >( io_ctx);
-//]
+        boost::fibers::use_scheduling_algorithm< boost::fibers::asio::algo::round_robin >( io_ctx);
         print( "Thread ", thread_names.lookup(), ": started");
-//[asio_rr_launch_fibers
+        std::vector< boost::fibers::fiber > fibers;
         // server
         tcp::acceptor a( * io_ctx, tcp::endpoint( tcp::v4(), 9999) );
-        boost::fibers::fiber( server, io_ctx, std::ref( a) ).detach();
+        fibers.emplace_back( server, std::ref( a) );
         // client
         const unsigned iterations = 2;
         const unsigned clients = 3;
         boost::fibers::barrier b( clients);
         for ( unsigned i = 0; i < clients; ++i) {
-            boost::fibers::fiber(
-                    client, io_ctx, std::ref( a), std::ref( b), iterations).detach();
+            fibers.emplace_back(
+                    client, std::ref( * io_ctx), std::ref( a), std::ref( b), iterations);
         }
-//]
-//[asio_rr_run
-        io_ctx->run();
-//]
-        print( tag(), ": io_context returned");
+        // the scheduler drives io_ctx while the main fiber waits,
+        // the application must not call io_context::run()
+        for ( boost::fibers::fiber & f : fibers) {
+            f.join();
+        }
         print( "Thread ", thread_names.lookup(), ": stopping");
         std::cout << "done." << std::endl;
+        // the thread terminates after the detached session fibers have terminated
         return EXIT_SUCCESS;
     } catch ( std::exception const& e) {
         print("Exception: ", e.what(), "\n");

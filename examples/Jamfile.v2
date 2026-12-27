@@ -46,8 +46,8 @@ exe wait_stuff : wait_stuff.cpp /boost/variant//boost_variant ;
 exe work_sharing : work_sharing.cpp ;
 exe work_stealing : work_stealing.cpp ;
 
-exe asio/autoecho : asio/autoecho.cpp /boost/asio//boost_asio ;
-exe asio/exchange : asio/exchange.cpp /boost/asio//boost_asio ;
+exe asio/autoecho : asio/autoecho.cpp /boost/fiber//boost_fiber_asio ;
+exe asio/exchange : asio/exchange.cpp /boost/fiber//boost_fiber_asio ;
 exe asio/ps/publisher : asio/ps/publisher.cpp /boost/asio//boost_asio ;
-exe asio/ps/server : asio/ps/server.cpp /boost/asio//boost_asio ;
+exe asio/ps/server : asio/ps/server.cpp /boost/fiber//boost_fiber_asio ;
 exe asio/ps/subscriber : asio/ps/subscriber.cpp /boost/asio//boost_asio ;
