@@ -144,6 +144,11 @@ your `notify()` implementation.]]
 [[Note:] [Alone among the `algorithm` methods, `notify()` may be called
 from another thread. Your `notify()` implementation must guard any data it
 shares with the rest of your `algorithm` implementation.]]
+[[Note:] [The `algorithm` is not destroyed while another thread executes
+`notify()`. A thread that terminates or replaces its `algorithm` waits until
+`notify()` has returned. Therefore `notify()` must not wait for this thread. On
+Windows it waits for one second at most, because Windows might already have
+terminated the other thread at the end of the process.]]
 ]
 
 [class_heading round_robin]

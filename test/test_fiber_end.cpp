@@ -162,7 +162,6 @@ void test_join_running_fiber() {
     for ( int i = 0; i < 1000; ++i) {
         stack_state state;
         std::atomic< bool > returned{ false };
-        std::atomic< bool > finish{ false };
         bool ended = false;
         bool ended_before_return = false;
         boost::fibers::fiber f(
@@ -172,20 +171,15 @@ void test_join_running_fiber() {
                 boost::this_fiber::yield();
                 ended = true;
             });
-        std::thread t([&f,&returned,&finish,&ended,&ended_before_return](){
+        std::thread t([&f,&returned,&ended,&ended_before_return](){
             f.join();
             ended_before_return = ended;
             returned = true;
-            // this thread must not terminate while the ending fiber notifies its scheduler
-            while ( ! finish) {
-                std::this_thread::yield();
-            }
         });
         // the other thread or the scheduler of this thread releases the last reference
         while ( ! returned || 0 == state.deallocated) {
             boost::this_fiber::yield();
         }
-        finish = true;
         t.join();
         BOOST_REQUIRE( ended_before_return);
         BOOST_REQUIRE_EQUAL( 1, state.deallocated.load() );

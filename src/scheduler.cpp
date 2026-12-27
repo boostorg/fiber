@@ -8,6 +8,7 @@
 
 #include <chrono>
 #include <mutex>
+#include <thread>
 
 #include <boost/assert.hpp>
 
@@ -61,6 +62,26 @@ scheduler::remote_ready2ready_() noexcept {
         schedule( ctx);
     }
 }
+
+void
+scheduler::wait_for_notifiers_() noexcept {
+    // takes a short time: algorithm::notify() does not wait for this thread
+#if defined(BOOST_WINDOWS)
+    // At the end of a process Windows terminates the other threads before the main
+    // thread destroys its scheduler, if boost_fiber is a DLL. A thread that was
+    // terminated in notify() never decrements notifiers_.
+    const std::chrono::steady_clock::time_point timeout =
+            std::chrono::steady_clock::now() + std::chrono::seconds( 1);
+#endif
+    while ( 0 != notifiers_.load( std::memory_order_acquire) ) {
+#if defined(BOOST_WINDOWS)
+        if ( timeout < std::chrono::steady_clock::now() ) {
+            break;
+        }
+#endif
+        std::this_thread::yield();
+    }
+}
 #endif
 
 void
@@ -111,6 +132,10 @@ scheduler::~scheduler() {
     BOOST_ASSERT( worker_queue_.empty() );
     BOOST_ASSERT( terminated_queue_.empty() );
     BOOST_ASSERT( sleep_queue_.empty() );
+#if ! defined(BOOST_FIBERS_NO_ATOMICS)
+    // the threads that have signaled the last context' might still use *this
+    wait_for_notifiers_();
+#endif
     // set active context to nullptr
     context::reset_active();
     // deallocate dispatcher-context
@@ -204,14 +229,19 @@ scheduler::schedule_from_remote( context * ctx) noexcept {
     BOOST_ASSERT( ! ctx->terminated_is_linked() );
     // protect for concurrent access
     detail::spinlock_lock lk{ remote_ready_splk_ };
-    BOOST_ASSERT( ! shutdown_);
     BOOST_ASSERT( nullptr != main_ctx_);
     BOOST_ASSERT( nullptr != dispatcher_ctx_.get() );
+    // as soon as the lock is released, ctx might be resumed and its thread might
+    // terminate or replace the algorithm: it waits until notifiers_ is zero
+    notifiers_.fetch_add( 1, std::memory_order_relaxed);
+    algo::algorithm * algo = algo_.get();
     // push new context to remote ready-queue
     ctx->remote_ready_link( remote_ready_queue_);
     lk.unlock();
     // notify scheduler
-    algo_->notify();
+    algo->notify();
+    // last access: *this might be destroyed as soon as notifiers_ is zero
+    notifiers_.fetch_sub( 1, std::memory_order_release);
 }
 #endif
 
@@ -325,7 +355,16 @@ scheduler::set_algo( algo::algorithm::ptr_t algo) noexcept {
     while ( algo_->has_ready_fibers() ) {
         algo->awakened( algo_->pick_next() );
     }
+#if ! defined(BOOST_FIBERS_NO_ATOMICS)
+    detail::spinlock_lock lk{ remote_ready_splk_ };
+    algo_.swap( algo);
+    lk.unlock();
+    // other threads might still notify the replaced algorithm,
+    // it is destroyed at the end of this function
+    wait_for_notifiers_();
+#else
     algo_ = std::move( algo);
+#endif
 }
 
 void

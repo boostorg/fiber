@@ -306,11 +306,8 @@ fibers becomes ready.
 
 A fiber can wait for an operation of an `io_context` that is driven by another
 thread. The other thread executes the completion handler, and the fiber
-continues in its own thread. Neither of the two threads may terminate too early:
-
-* The other thread must not terminate before the operation has completed.
-* The thread of the waiting fiber must not terminate before the completion
-  handler has returned. For instance, it can join the other thread first.
+continues in its own thread. The other thread must not terminate before the
+operation has completed.
 
 
 [heading Shutdown]

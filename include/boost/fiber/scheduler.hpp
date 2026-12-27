@@ -6,7 +6,9 @@
 #ifndef BOOST_FIBERS_FIBER_MANAGER_H
 #define BOOST_FIBERS_FIBER_MANAGER_H
 
+#include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -85,6 +87,9 @@ private:
     // running in other threads
     detail::spinlock                                            remote_ready_splk_{};
     remote_ready_queue_type                                     remote_ready_queue_{};
+    // count of other threads that execute schedule_from_remote(): they use
+    // the algorithm even if the signaled context has already been resumed
+    std::atomic< std::size_t >                                  notifiers_{ 0 };
 #endif
     algo::algorithm::ptr_t             algo_;
     // sleep-queue contains context' which have been called
@@ -104,6 +109,8 @@ private:
 
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
     void remote_ready2ready_() noexcept;
+
+    void wait_for_notifiers_() noexcept;
 #endif
 
     void sleep2ready_() noexcept;

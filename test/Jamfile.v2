@@ -610,7 +610,26 @@ test-suite asm :
                cxx11_template_aliases
                cxx11_thread_local
                cxx11_variadic_templates ]
-    : test_fiber_end_asm ] ;
+    : test_fiber_end_asm ]
+
+[ run test_thread_end.cpp :
+    : :
+    <context-impl>fcontext
+    [ requires cxx11_auto_declarations
+               cxx11_constexpr
+               cxx11_defaulted_functions
+               cxx11_final
+               cxx11_hdr_mutex
+               cxx11_hdr_thread
+               cxx11_hdr_tuple
+               cxx11_lambdas
+               cxx11_noexcept
+               cxx11_nullptr
+               cxx11_rvalue_references
+               cxx11_template_aliases
+               cxx11_thread_local
+               cxx11_variadic_templates ]
+    : test_thread_end_asm ] ;
 
 
 # tests using inline assembly
@@ -809,7 +828,14 @@ test-suite inline-asm :
     <context-impl>inline-asm
     $(only-when-inline-asm-is-supported)
     $(inline-asm-cxx11-requires)
-    : test_fiber_end_inline_asm ] ;
+    : test_fiber_end_inline_asm ]
+
+[ run test_thread_end.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_thread_end_inline_asm ] ;
 
 
 # tests using native API
@@ -1344,7 +1370,26 @@ test-suite native :
                cxx11_template_aliases
                cxx11_thread_local
                cxx11_variadic_templates ]
-    : test_fiber_end_native ] ;
+    : test_fiber_end_native ]
+
+[ run test_thread_end.cpp :
+    : :
+    <conditional>@native-impl
+    [ requires cxx11_auto_declarations
+               cxx11_constexpr
+               cxx11_defaulted_functions
+               cxx11_final
+               cxx11_hdr_mutex
+               cxx11_hdr_thread
+               cxx11_hdr_tuple
+               cxx11_lambdas
+               cxx11_noexcept
+               cxx11_nullptr
+               cxx11_rvalue_references
+               cxx11_template_aliases
+               cxx11_thread_local
+               cxx11_variadic_templates ]
+    : test_thread_end_native ] ;
 
 
 #etra tests using asm API
