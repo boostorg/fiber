@@ -1,110 +1,495 @@
 [/
-          Copyright Oliver Kowalke 2013.
+          Copyright Oliver Kowalke 2026.
  Distributed under the Boost Software License, Version 1.0.
     (See accompanying file LICENSE_1_0.txt or copy at
           http://www.boost.org/LICENSE_1_0.txt
 ]
 
-[section:asio Example: asynchronous network I/O (boost.asio)]
+[#asio]
+[section:asio Integrating Fibers with Boost.Asio]
 
-In the past, code using asio's ['asynchronous operations] was scattered by
-callbacks.
-__boost_asio__ provides with its new ['asynchronous result] feature a new way to
-simplify the code and make it easier to read.
-__yield_context__ internally uses __boost_coroutine__:
+[heading Overview]
 
-        void echo(boost::asio::ip::tcp::socket& socket,boost::asio::yield_context yield){
-            char data[128];
-            // read asynchronous data from socket
-            // execution context will be suspended until
-            // some bytes are read from socket
-            std::size_t n=socket.async_read_some(boost::asio::buffer(data),yield);
-            // write some bytes asynchronously
-            boost::asio::async_write(socket,boost::asio::buffer(data,n),yield);
-        }
+An asynchronous operation of __boost_asio__ passes its result to a completion
+handler. With the
+[@http://www.boost.org/doc/libs/release/doc/html/boost_asio/overview/model/completion_tokens.html
+completion token] `use_fiber` a fiber waits for the result instead: the call
+suspends the fiber until the operation has completed, then it returns the
+result. Meanwhile the thread executes other fibers. Code that performs I/O
+keeps the structure of blocking code, and its fibers can use all
+synchronization objects of __boost_fiber__.
 
-Unfortunately __boost_coroutine__ (__yield_context__) does not provide
-primitives to synchronize different coroutines (execution contexts).
+The integration consists of two parts:
 
-__boost_fiber__ provides an example how __fibers__ could be integrated into
-__boost_asio__ so that ['asynchronous operations] from __boost_asio__ can be
-used together with fibers, synchronized by primitives provided by
-__boost_fiber__.
+* The completion token `boost::fibers::asio::use_fiber` suspends the calling
+  fiber.
+* The scheduler __asio_round_robin__ executes fibers and the completion
+  handlers of a __io_context__ in the same thread.
 
-The example section contains a complete publish-subscribe application
-demonstrating the use of fibers with asio's ['asynchronous operations].
-__yield_fiber__ abstracts the fiber in asio's context.
 
-        void subscriber::run( boost::fibers::asio::yield_fiber yield)
-        {
-            boost::system::error_code ec;
+[heading Example]
 
-            // read first message == queue name
-            std::string queue;
-            boost::asio::async_read(
-                    socket_,
-                    boost::asio::buffer( queue),
-                    yield[ec]);
-            if ( ec) throw std::runtime_error("no queue from subscriber");
+This echo server uses one thread and handles each connection in a fiber of its
+own:
 
-            // register new queue
-            reg_.subscribe( queue, shared_from_this() );
+        #include <cstddef>
+        #include <iostream>
+        #include <memory>
+        #include <utility>
 
-            for (;;)
-            {
-                boost::fibers::mutex::scoped_lock lk( mtx_);
-                // wait for published messages
-                // fiber gets suspended and will be woken up if a
-                // new message has to be published to subscriber
-                cond_.wait( lk);
+        #include <boost/asio/buffer.hpp>
+        #include <boost/asio/error.hpp>
+        #include <boost/asio/io_context.hpp>
+        #include <boost/asio/ip/tcp.hpp>
+        #include <boost/asio/write.hpp>
+        #include <boost/system/system_error.hpp>
 
-                // '<fini>' terminates subscriber
-                // data_ is a private member of subscriber and
-                // gets filled by the publisher
-                // notification of available data via condition_var cond_
-                if ( "<fini>" == std::string( data_) ) break;
+        #include <boost/fiber/all.hpp>
+        #include <boost/fiber/asio/algo/round_robin.hpp>
+        #include <boost/fiber/asio/use_fiber.hpp>
 
-                // write message asynchronously to subscriber
-                // fiber gets suspended until message was written
-                boost::asio::async_write(
-                        socket_,
-                        boost::asio::buffer( data_, max_length),
-                        yield[ec]);
-                if ( ec) throw std::runtime_error("publishing message failed");
+        namespace asio = boost::asio;
+        using asio::ip::tcp;
+        using boost::fibers::asio::use_fiber;
+
+        // executed by one fiber per connection
+        void session( tcp::socket s) {
+            try {
+                char data[1024];
+                for (;;) {
+                    // suspends the fiber until data has been received
+                    std::size_t n = s.async_read_some( asio::buffer( data), use_fiber);
+                    // suspends the fiber until the data has been sent
+                    asio::async_write( s, asio::buffer( data, n), use_fiber);
+                }
+            } catch ( boost::system::system_error const& ex) {
+                // eof: the client has closed the connection
+                if ( asio::error::eof != ex.code() ) {
+                    std::cerr << ex.what() << std::endl;
+                }
             }
         }
 
-[heading C10K problem]
+        int main() {
+            std::shared_ptr< asio::io_context > io_ctx = std::make_shared< asio::io_context >();
+            // this thread executes fibers and completion handlers
+            boost::fibers::use_scheduling_algorithm< boost::fibers::asio::algo::round_robin >( io_ctx);
 
-The C10K-website [footnote [@http://www.kegel.com/c10k.html 'The C10K problem',
-Dan Kegel]]
-from Dan Kegel describes the problem of handling ten thousand clients
-simultaneously and which strategies are possible.
+            tcp::acceptor acceptor{ * io_ctx, tcp::endpoint{ tcp::v4(), 7000 } };
+            for (;;) {
+                // suspends the main fiber until a client has connected
+                tcp::socket s = acceptor.async_accept( use_fiber);
+                boost::fibers::fiber( session, std::move( s) ).detach();
+            }
+        }
 
-__boost_fiber__ and __boost_asio__ support the strategy 'serve many clients with
-each server thread, and use asynchronous I/O' without scattering the logic
-across many callbacks (as was asio's previous strategy) and overloading the
-operating system with too many threads. (Beyond a certain number of threads, the
-overhead of the kernel scheduler starts to swamp the available cores.)
+The program does not call `io_context::run()`, because the scheduler executes
+the completion handlers. `session()` catches the exception that reports the end
+of the connection: an exception that leaves the function of a fiber
+[link exceptions terminates the program].
 
-Because __boost_fiber__ contains synchronization primitives, it is easy to
-synchronize different fibers and use asynchronous network I/O at the same
-time.
+[/ @path link is relative to (eventual) doc/html/index.html, hence ../..]
+The library contains further example programs:
 
-__boost_fiber__ provides the same classes and interfaces as __boost_thread__.
-Therefore developers are able to use patterns familiar from multithreaded
-programming. For instance the strategy 'serve one client with one thread'
-could be transformed into 'serve one client with one fiber'.
+* [@../../examples/asio/autoecho.cpp autoecho.cpp]: an echo server and its
+  clients are executed by the same thread.
+* [@../../examples/asio/exchange.cpp exchange.cpp]: the fibers of two threads
+  exchange data through a channel.
+* [@../../examples/asio/ps/server.cpp ps/server.cpp]: a publish/subscribe server.
 
-[heading Integration]
 
-The code for integrating boost.fiber int boost.asio can be found in the example
-directory. The author believes, that a better, more tight integration is
-possible but requires input of boost.asio's author and maybe some changes in the
-boost.asio framework.
+[heading Headers and libraries]
 
-The current integration pattern requires to run __io_service__ in
-__run_service__ (separate fiber).
+`boost/fiber/all.hpp` does not include the headers of the integration:
+
+        #include <boost/fiber/asio/use_fiber.hpp>
+        #include <boost/fiber/asio/algo/round_robin.hpp>
+
+The integration is header-only, and the library Boost.Fiber does not depend on
+Boost.Asio. The following targets combine both libraries:
+
+[table Targets for Boost.Fiber with Boost.Asio
+    [[Build system] [Target]]
+    [[b2] [[^/boost/fiber//boost_fiber_asio]]]
+    [[CMake] [`Boost::fiber_asio`]]
+]
+
+A `Jamfile` names the target as a source of the program:
+
+[pre
+exe echo : echo.cpp /boost/fiber//boost_fiber_asio ;
+]
+
+A CMake project finds the target as component `fiber_asio`:
+
+[pre
+find_package(Boost REQUIRED COMPONENTS fiber_asio)
+add_executable(echo echo.cpp)
+target_link_libraries(echo Boost::fiber_asio)
+]
+
+This component exists only if Boost was built and installed with CMake. If Boost
+was installed with b2, use the component `fiber` and the target `Boost::fiber`
+instead. That is sufficient, because Boost.Asio does not need a library.
+
+On Windows a program that is built with GCC or Clang for MinGW has to link the
+libraries `ws2_32` and `mswsock` too.
+
+
+[heading Completion token]
+
+`use_fiber` can be passed to each initiating function that accepts a completion
+token. This includes composed operations such as `async_write()` and operations
+of other libraries that follow the model of Boost.Asio, for instance
+Boost.Beast. The token stands for the calling fiber, which can also be the main
+fiber of a thread.
+
+The completion signature of the operation determines the result of the call:
+
+[table Result of a call with use_fiber
+    [[Completion signature] [Result]]
+    [[`void()`, `void( error_code)`] [`void`]]
+    [[`void( T)`, `void( error_code, T)`] [`T`]]
+    [[`void( T0, T1, ...)`, `void( error_code, T0, T1, ...)`] [`std::tuple< T0, T1, ... >`]]
+]
+
+An error is reported by an exception. This is `boost::system::system_error` for
+an `error_code`. If the signature starts with a `std::exception_ptr` instead,
+the call throws the exception it refers to. The
+[@http://www.boost.org/doc/libs/release/doc/html/boost_asio/overview/composition/token_adapters.html
+token adapters] of Boost.Asio store or return the error instead of throwing it:
+
+        boost::system::error_code ec;
+        std::size_t n = s.async_read_some( asio::buffer( data), asio::redirect_error( use_fiber, ec) );
+
+        std::tuple< boost::system::error_code, std::size_t > t =
+            s.async_read_some( asio::buffer( data), asio::as_tuple( use_fiber) );
+
+The call throws in two further cases, even if a token adapter is used:
+
+* The initiating function throws an exception. The fiber was not suspended in
+  this case.
+* The completion handler is destroyed without having been invoked, for instance
+  by the destructor of the `io_context`. The call throws `system_error` with the
+  error code `asio::error::operation_aborted`.
+
+`use_fiber` works with each scheduler. A fiber that waits for an operation still
+belongs to its thread, even if a different thread executes the completion
+handler: the handler passes the fiber to the scheduler that owns it.
+__asio_round_robin__ never migrates a fiber, so the fiber continues in the same
+thread. A scheduler that [link migration migrates ready fibers], for instance
+__work_stealing__, might resume it in another thread.
+
+Only __asio_round_robin__ executes completion handlers. With another scheduler a
+different thread has to run the `io_context`:
+
+        asio::io_context io_ctx;
+        auto work = asio::make_work_guard( io_ctx);
+        std::thread t{ [&io_ctx](){ io_ctx.run(); } };
+
+        // suspends the calling fiber for 100 ms, other fibers of this thread continue
+        asio::steady_timer timer{ io_ctx, std::chrono::milliseconds( 100) };
+        timer.async_wait( use_fiber);
+
+        work.reset();
+        t.join();
+
+
+[heading Timeouts and cancellation]
+
+`cancel_after()` limits the duration of an operation:
+
+        boost::system::error_code ec;
+        // ec is asio::error::operation_aborted if no data is received within 5 seconds
+        std::size_t n = s.async_read_some(
+            asio::buffer( data),
+            asio::redirect_error( asio::cancel_after( std::chrono::seconds( 5), use_fiber), ec) );
+
+Another fiber or a completion handler of the same thread can cancel an
+operation as well. `cancel()` and `close()` cancel all operations of an I/O
+object; `bind_cancellation_slot( slot, use_fiber)` prepares the cancellation of
+a single operation. See
+[@http://www.boost.org/doc/libs/release/doc/html/boost_asio/overview/core/cancellation.html
+Per-Operation Cancellation] in the documentation of Boost.Asio.
+
+A cancellation is only a request. The fiber is resumed after the operation has
+completed, usually with the error `asio::error::operation_aborted`. A request
+has no effect on operations that are started later.
+
+
+[heading Scheduler]
+
+__asio_round_robin__ schedules fibers like __round_robin__ and drives an
+`io_context` in addition:
+
+        std::shared_ptr< asio::io_context > io_ctx = std::make_shared< asio::io_context >();
+        boost::fibers::use_scheduling_algorithm< boost::fibers::asio::algo::round_robin >( io_ctx);
+
+* If no fiber is ready, the thread blocks in the `io_context`. It continues
+  after a completion handler has been executed, after the timeout of a suspended
+  fiber has expired or after another thread has made a fiber ready.
+* While fibers are ready, the scheduler polls the `io_context` regularly. The
+  number of context switches between two polls and the number of completion
+  handlers per poll are limited. Therefore neither a fiber that only yields nor
+  a chain of completion handlers can prevent the progress of the others. A fiber
+  that neither suspends nor yields blocks the thread including its I/O.
+* The application must not execute the completion handlers itself: it must not
+  call `run()`, `run_one()`, `poll()` or similar functions of the `io_context`.
+* One scheduler drives one `io_context`. The constructor throws `fiber_error` if
+  the `io_context` is already driven by another scheduler. Because
+  [function_link use_scheduling_algorithm] is `noexcept`, the exception
+  terminates the program. An application that creates the scheduler with `new`
+  and passes it to [function_link initialize_thread] can catch the exception.
+* One thread executes all fibers and completion handlers. A `strand` is not
+  necessary, and the `io_context` can be constructed with the
+  [@http://www.boost.org/doc/libs/release/doc/html/boost_asio/overview/core/configuration.html
+  concurrency hint] `1`. `BOOST_ASIO_CONCURRENCY_HINT_UNSAFE` is not allowed,
+  because other threads notify the scheduler through the `io_context`.
+
+[note `this_fiber::sleep_for()` and the timed functions of the synchronization
+objects use the timeout of the `io_context`. Its resolution depends on the
+platform; on Linux (epoll) and Windows it is one millisecond.
+`asio::steady_timer` can be more precise.]
+
+
+[heading Completion handlers]
+
+An application can still pass its own completion handlers to Boost.Asio, for
+instance a lambda to `asio::post()`. They are executed by the dispatcher fiber,
+which __boost_fiber__ creates implicitly for each thread. The following rules
+apply:
+
+* A completion handler must not suspend. It must neither pass `use_fiber` to an
+  operation nor call `this_fiber::yield()` nor wait for a synchronization
+  object. If assertions are enabled, such a handler aborts the program with a
+  message.
+* An exception that leaves a completion handler terminates the program.
+* A completion handler uses the stack of the dispatcher fiber. The stack
+  allocator passed to [function_link initialize_thread] determines the size of
+  this stack.
+
+A completion handler can launch a fiber for work that has to suspend:
+
+        asio::post( * io_ctx, [](){
+            boost::fibers::fiber( [](){
+                // this fiber is allowed to suspend
+                ...
+            }).detach();
+        });
+
+
+[heading Several threads]
+
+In an application with several threads each thread has its own scheduler and its
+own `io_context`:
+
+        void thread_fn( std::shared_ptr< asio::io_context > io_ctx) {
+            boost::fibers::use_scheduling_algorithm< boost::fibers::asio::algo::round_robin >( io_ctx);
+            // launch fibers
+            ...
+        }
+
+        std::vector< std::shared_ptr< asio::io_context > > io_ctxs;
+        std::vector< std::thread > threads;
+        for ( unsigned int i = 0; i < std::thread::hardware_concurrency(); ++i) {
+            io_ctxs.push_back( std::make_shared< asio::io_context >() );
+            threads.emplace_back( thread_fn, io_ctxs.back() );
+        }
+        for ( std::thread & t : threads) {
+            t.join();
+        }
+
+The synchronization objects of __boost_fiber__ also work between fibers of these
+threads: a thread that blocks in its `io_context` is woken up if one of its
+fibers becomes ready.
+
+A fiber can wait for an operation of an `io_context` that is driven by another
+thread. The other thread executes the completion handler, and the fiber
+continues in its own thread. Neither of the two threads may terminate too early:
+
+* The other thread must not terminate before the operation has completed.
+* The thread of the waiting fiber must not terminate before the completion
+  handler has returned. For instance, it can join the other thread first.
+
+
+[heading Shutdown]
+
+A thread terminates after all of its fibers have terminated, including detached
+fibers. Until then the scheduler executes completion handlers. If a fiber waits
+for I/O, close the I/O object or cancel its operations, and join the fiber
+afterwards. I/O objects are not thread-safe, so let a fiber of the same thread
+close them. In this version of the echo server a fiber waits for a signal and
+closes the acceptor:
+
+        boost::fibers::fiber f{ [&io_ctx,&acceptor](){
+            asio::signal_set signals{ * io_ctx, SIGINT, SIGTERM };
+            signals.async_wait( use_fiber);
+            acceptor.close();
+        } };
+        for (;;) {
+            boost::system::error_code ec;
+            tcp::socket s = acceptor.async_accept( asio::redirect_error( use_fiber, ec) );
+            if ( ec) {
+                // acceptor is closed
+                break;
+            }
+            boost::fibers::fiber( session, std::move( s) ).detach();
+        }
+        f.join();
+
+After the signal the server does not accept further connections, but it still
+serves the open ones. The program ends after the last connection has been closed.
+
+`io_context::stop()` does not terminate fibers. The scheduler restarts a stopped
+`io_context`, because its waiting fibers would never be resumed otherwise.
+
+The scheduler shares the ownership of the `io_context` and releases it when the
+thread terminates.
+
+[important On Windows the scheduler of a thread other than the main thread must
+not be the last owner of the `io_context`. Windows holds the loader lock while it
+destroys the scheduler, and the destructor of the `io_context` waits until a
+thread that Boost.Asio uses for timers has terminated. This results in a
+deadlock. Keep a `std::shared_ptr` to the `io_context` until the thread has been
+joined, as `io_ctxs` does in [link fiber.asio.several_threads Several threads].]
+
+
+[heading Synopsis]
+
+        #include <boost/fiber/asio/use_fiber.hpp>
+
+        namespace boost {
+        namespace fibers {
+        namespace asio {
+
+        struct use_fiber_t;
+        constexpr use_fiber_t use_fiber{};
+
+        }}}
+
+        #include <boost/fiber/asio/algo/round_robin.hpp>
+
+        namespace boost {
+        namespace fibers {
+        namespace asio {
+        namespace algo {
+
+        class round_robin;
+
+        }}}}
+
+
+[ns_class_heading asio..use_fiber_t]
+
+        #include <boost/fiber/asio/use_fiber.hpp>
+
+        namespace boost {
+        namespace fibers {
+        namespace asio {
+
+        struct use_fiber_t {
+            constexpr use_fiber_t() noexcept;
+        };
+
+        constexpr use_fiber_t use_fiber{};
+
+        }}}
+
+`use_fiber_t` is the type of the completion token `use_fiber`. The following
+applies to an initiating function that is called with `use_fiber`:
+
+[variablelist
+[[Preconditions:] [The operation has exactly one completion signature. The
+calling fiber is not the dispatcher fiber, that means the token is not used by a
+completion handler.]]
+[[Effects:] [Starts the asynchronous operation and suspends the calling fiber
+until the completion handler has been invoked or destroyed. The fiber is not
+suspended if this has already happened.]]
+[[Returns:] [the arguments of the completion handler without a leading error:
+nothing, a value or a `std::tuple` of the values.]]
+[[Throws:] [`boost::system::system_error` or another exception that represents
+the error of the operation; `boost::system::system_error` with
+`boost::asio::error::operation_aborted` if the completion handler was destroyed
+without having been invoked; any exception thrown by the initiating function or
+by the copy or move constructors of the values.]]
+]
+
+
+[hding class_asio_algo_round_robin..Class [^asio::algo::round_robin]]
+
+This class implements __algo__. It schedules fibers in round-robin fashion and
+executes the completion handlers of an `io_context`. Member functions that are
+not listed here behave like those of __round_robin__.
+
+        #include <boost/fiber/asio/algo/round_robin.hpp>
+
+        namespace boost {
+        namespace fibers {
+        namespace asio {
+        namespace algo {
+
+        class round_robin : public boost::fibers::algo::round_robin {
+        public:
+            explicit round_robin( std::shared_ptr< boost::asio::io_context > io_ctx);
+
+            round_robin( round_robin const&) = delete;
+            round_robin & operator=( round_robin const&) = delete;
+
+            virtual context * pick_next() noexcept;
+
+            virtual void suspend_until( std::chrono::steady_clock::time_point const&) noexcept;
+
+            virtual void notify() noexcept;
+        };
+
+        }}}}
+
+[heading Constructor]
+
+        explicit round_robin( std::shared_ptr< boost::asio::io_context > io_ctx);
+
+[variablelist
+[[Preconditions:] [`io_ctx` is not a null pointer. `* io_ctx` was not
+constructed with `BOOST_ASIO_CONCURRENCY_HINT_UNSAFE`.]]
+[[Effects:] [Constructs the scheduling algorithm. The algorithm shares the
+ownership of `* io_ctx` and prevents `* io_ctx` from running out of work.]]
+[[Throws:] [`fiber_error` with error condition
+`std::errc::device_or_resource_busy` if `* io_ctx` is already driven by another
+scheduler.]]
+]
+
+[hding asio_algo_round_robin_pick_next..Member function [^pick_next()]]
+
+        virtual context * pick_next() noexcept;
+
+[variablelist
+[[Effects:] [If called by the dispatcher fiber, executes a limited number of
+ready completion handlers after a certain number of context switches.]]
+[[Returns:] [the fiber at the head of the ready queue, or `nullptr` if the
+queue is empty.]]
+[[Throws:] [Nothing.]]
+]
+
+[hding asio_algo_round_robin_suspend_until..Member function [^suspend_until()]]
+
+        virtual void suspend_until( std::chrono::steady_clock::time_point const& abs_time) noexcept;
+
+[variablelist
+[[Effects:] [Informs `round_robin` that no ready fiber will be available until
+time-point `abs_time`. This implementation blocks in `io_context::run_one()` or
+`io_context::run_one_until()` and executes at most one completion handler.]]
+[[Throws:] [Nothing.]]
+]
+
+[hding asio_algo_round_robin_notify..Member function [^notify()]]
+
+        virtual void notify() noexcept;
+
+[variablelist
+[[Effects:] [Wakes up a pending call to `suspend_until()`, some fibers might be
+ready. This implementation posts a completion handler to the `io_context`.]]
+[[Throws:] [Nothing.]]
+]
 
 
 [endsect]

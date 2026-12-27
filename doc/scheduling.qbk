@@ -40,8 +40,8 @@ thread initialization needs to be further customized, such as when an existing a
 or a non-default stack allocator is to be used.
 
 A scheduler class must implement interface __algo__. __boost_fiber__ provides
-schedulers: __round_robin__, __work_stealing__, __numa_work_stealing__ and
-__shared_work__.
+schedulers: __round_robin__, __work_stealing__, __numa_work_stealing__,
+__shared_work__ and, for the use with __boost_asio__, __asio_round_robin__.
 
         void thread( std::uint32_t thread_count) {
             // thread registers itself at work-stealing scheduler
