@@ -14,6 +14,8 @@
 #include <random>
 #include <thread>
 
+#include <boost/config.hpp>
+
 #include <boost/fiber/detail/config.hpp>
 #include <boost/fiber/detail/cpu_relax.hpp>
 #include <boost/fiber/detail/spinlock_status.hpp>
@@ -104,7 +106,7 @@ public:
         }
     }
 
-    bool try_lock() noexcept {
+    BOOST_ATTRIBUTE_NODISCARD bool try_lock() noexcept {
         return spinlock_status::unlocked == state_.exchange( spinlock_status::locked, std::memory_order_acquire);
     }
 

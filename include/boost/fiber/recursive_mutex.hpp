@@ -57,7 +57,7 @@ public:
 
     void lock();
 
-    bool try_lock() noexcept;
+    BOOST_ATTRIBUTE_NODISCARD bool try_lock() noexcept;
 
     void unlock();
 };

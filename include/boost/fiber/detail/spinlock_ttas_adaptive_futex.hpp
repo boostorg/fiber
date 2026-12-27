@@ -13,6 +13,8 @@
 #include <random>
 #include <thread>
 
+#include <boost/config.hpp>
+
 #include <boost/fiber/detail/config.hpp>
 #include <boost/fiber/detail/cpu_relax.hpp>
 #include <boost/fiber/detail/futex.hpp>
@@ -119,7 +121,7 @@ public:
         retries_.store( prev_retries + (retries - prev_retries) / 8, std::memory_order_relaxed);
     }
 
-    bool try_lock() noexcept {
+    BOOST_ATTRIBUTE_NODISCARD bool try_lock() noexcept {
         std::int32_t expected = 0;
         return value_.compare_exchange_strong( expected, 1, std::memory_order_acquire);
     }
