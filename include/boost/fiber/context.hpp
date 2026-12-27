@@ -106,6 +106,18 @@ typedef intrusive::slist_member_hook<
     >
 >                                       remote_ready_hook;
 
+// stack allocator passed to boost::context::fiber: the stack is not deallocated at
+// the end of the fiber, because it stores the context (see class context_on_stack)
+struct keep_stack {
+    // prevents an aggregate: GCC 4.8 can not initialize an aggregate with braces from
+    // an object of the same type, as Boost.Context does
+    keep_stack() noexcept {
+    }
+
+    void deallocate( boost::context::stack_context &) noexcept {
+    }
+};
+
 }
 
 class BOOST_FIBERS_DECL context {
@@ -170,6 +182,9 @@ private:
         type_{ t },
         policy_{ policy } {
     }
+
+    // destroys the context and releases its memory
+    virtual void deallocate_() noexcept = 0;
 
 public:
     class id {
@@ -271,7 +286,9 @@ public:
     void suspend() noexcept;
     void suspend( detail::spinlock_lock &) noexcept;
 
-    boost::context::fiber suspend_with_cc() noexcept;
+    // the active fiber ends if it returns the result from its fiber-function,
+    // then `this` is resumed
+    boost::context::fiber resume_on_exit() noexcept;
     boost::context::fiber terminate() noexcept;
 
     void join();
@@ -379,11 +396,9 @@ public:
         BOOST_ASSERT( nullptr != ctx);
         if ( 1 == ctx->use_count_.fetch_sub( 1, std::memory_order_release) ) {
             std::atomic_thread_fence( std::memory_order_acquire);
-            boost::context::fiber c = std::move( ctx->c_);
-            // destruct context
-            ctx->~context();
-            // deallocated stack
-            std::move( c).resume();
+            // might be executed by any thread: the fiber has already ended
+            // on its own thread and is not resumed
+            ctx->deallocate_();
         }
     }
     
@@ -412,11 +427,9 @@ public:
         BOOST_ASSERT( nullptr != ctx);
         if ( 1 == ctx->use_count_.fetch_sub( 1, std::memory_order_release) ) {
             std::atomic_thread_fence( std::memory_order_acquire);
-            boost::context::fiber c = std::move( ctx->c_);
-            // destruct context
-            ctx->~context();
-            // deallocated stack
-            std::move( c).resume();
+            // might be executed by any thread: the fiber has already ended
+            // on its own thread and is not resumed
+            ctx->deallocate_();
         }
     }
     
@@ -427,8 +440,63 @@ bool operator<( context const& l, context const& r) noexcept {
     return l.get_id() < r.get_id();
 }
 
+// A context is stored at the top of the stack of its fiber. Therefore the stack is
+// deallocated together with the context and not at the end of the fiber.
+template< typename Ctx, typename StackAlloc >
+class context_on_stack final : public Ctx {
+private:
+    boost::context::stack_context                       sctx_;
+    typename std::decay< StackAlloc >::type             salloc_;
+
+    void deallocate_() noexcept override {
+        typename std::decay< StackAlloc >::type salloc = std::move( salloc_);
+        boost::context::stack_context sctx = sctx_;
+        // destruct context
+        this->~context_on_stack();
+        // deallocate stack
+        salloc.deallocate( sctx);
+    }
+
+public:
+    // the stack allocator is moved at last: the caller needs it in order to
+    // deallocate the stack if the construction of the context fails
+    template< typename ... Args >
+    context_on_stack( StackAlloc && salloc,
+                      boost::context::preallocated const& palloc,
+                      Args && ... args) :
+            Ctx{ palloc, std::forward< Args >( args) ... },
+            sctx_( palloc.sctx),
+            salloc_( std::forward< StackAlloc >( salloc) ) {
+    }
+};
+
+template< typename Ctx, typename StackAlloc, typename ... Args >
+intrusive_ptr< context > make_context_on_stack( StackAlloc && salloc, Args && ... args) {
+    typedef context_on_stack< Ctx, StackAlloc >     context_t;
+
+    auto sctx = salloc.allocate();
+    // reserve space for control structure
+    void * storage = reinterpret_cast< void * >(
+            ( reinterpret_cast< uintptr_t >( sctx.sp) - static_cast< uintptr_t >( sizeof( context_t) ) )
+            & ~ static_cast< uintptr_t >( 0xff) );
+    void * stack_bottom = reinterpret_cast< void * >(
+            reinterpret_cast< uintptr_t >( sctx.sp) - static_cast< uintptr_t >( sctx.size) );
+    const std::size_t size = reinterpret_cast< uintptr_t >( storage) - reinterpret_cast< uintptr_t >( stack_bottom);
+    try {
+        // placement new of context on top of fiber's stack
+        return intrusive_ptr< context >{
+                new ( storage) context_t{
+                    std::forward< StackAlloc >( salloc),
+                    boost::context::preallocated{ storage, size, sctx },
+                    std::forward< Args >( args) ... } };
+    } catch (...) {
+        salloc.deallocate( sctx);
+        throw;
+    }
+}
+
 template< typename Fn, typename ... Arg >
-class worker_context final : public context {
+class worker_context : public context {
 private:
     typename std::decay< Fn >::type                     fn_;
     std::tuple< Arg ... >                               arg_;
@@ -455,10 +523,9 @@ private:
     }
 
 public:
-    template< typename StackAlloc >
-    worker_context( launch policy,
+    worker_context( boost::context::preallocated const& palloc,
+                    launch policy,
                     fiber_properties* properties,
-                    boost::context::preallocated const& palloc, StackAlloc && salloc,
                     Fn && fn, Arg ... arg) :
             context{ 1, type::worker_context, policy },
             fn_( std::forward< Fn >( fn) ),
@@ -467,18 +534,11 @@ public:
             set_properties(properties);
             properties->set_context(this);
         }
-        c_ = boost::context::fiber{ std::allocator_arg, palloc, std::forward< StackAlloc >( salloc),
+        c_ = boost::context::fiber{ std::allocator_arg, palloc, detail::keep_stack{},
                                     std::bind( & worker_context::run_, this, std::placeholders::_1) };
 #if (defined(BOOST_USE_UCONTEXT)||defined(BOOST_USE_WINFIB))
         c_ = std::move( c_).resume();
 #endif
-    }
-
-    template< typename StackAlloc >
-    worker_context( launch policy,
-                    boost::context::preallocated const& palloc, StackAlloc && salloc,
-                    Fn && fn, Arg ... arg) :
-            worker_context( policy, palloc, salloc, nullptr, std::forward<Fn>( fn ), std::forward<Arg>( arg ) ... ){
     }
 };
 
@@ -488,25 +548,12 @@ static intrusive_ptr< context > make_worker_context_with_properties( launch poli
                                                      fiber_properties* properties,
                                                      StackAlloc && salloc,
                                                      Fn && fn, Arg ... arg) {
-    typedef worker_context< Fn, Arg ... >   context_t;
-
-    auto sctx = salloc.allocate();
-    // reserve space for control structure
-    void * storage = reinterpret_cast< void * >(
-            ( reinterpret_cast< uintptr_t >( sctx.sp) - static_cast< uintptr_t >( sizeof( context_t) ) )
-            & ~ static_cast< uintptr_t >( 0xff) );
-    void * stack_bottom = reinterpret_cast< void * >(
-            reinterpret_cast< uintptr_t >( sctx.sp) - static_cast< uintptr_t >( sctx.size) );
-    const std::size_t size = reinterpret_cast< uintptr_t >( storage) - reinterpret_cast< uintptr_t >( stack_bottom);
-    // placement new of context on top of fiber's stack
-    return intrusive_ptr< context >{ 
-            new ( storage) context_t{
-                policy,
-                properties,
-                boost::context::preallocated{ storage, size, sctx },
-                std::forward< StackAlloc >( salloc),
-                std::forward< Fn >( fn),
-                std::forward< Arg >( arg) ... } };
+    return make_context_on_stack< worker_context< Fn, Arg ... > >(
+            std::forward< StackAlloc >( salloc),
+            policy,
+            properties,
+            std::forward< Fn >( fn),
+            std::forward< Arg >( arg) ... );
 }
 
 template< typename StackAlloc, typename Fn, typename ... Arg >

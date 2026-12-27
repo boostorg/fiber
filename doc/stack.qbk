@@ -47,6 +47,11 @@ undefined behaviour.]
 [important Calling `deallocate()` with a __stack_context__ not obtained from
 `allocate()` results in undefined behaviour.]
 
+[important The stack of a fiber is deallocated after the fiber has ended and no
+__fiber__ object refers to it any more. If another thread joins or detaches the fiber,
+`deallocate()` might be called by this thread instead of the thread that has called
+`allocate()`.]
+
 [note The memory for the stack is not required to be aligned; alignment takes
 place inside __econtext__.]
 
@@ -170,7 +175,8 @@ address of the stack.]]
 [[Effects:] [Deallocates the stack space.]]
 ]
 
-[note This stack allocator is not thread safe.]
+[note The copies of a __ofixedsize_stack__ share one pool. `allocate()` and
+`deallocate()` lock the pool, therefore they can be called by different threads.]
 
 
 [class_heading fixedsize_stack]

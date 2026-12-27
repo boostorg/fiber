@@ -78,7 +78,7 @@ therefore saves about as many registers as `jump_fcontext()`, and the
 inline-assembly implementation gains most where a function switches several
 times per call, for example in a loop. Boost.Fiber's scheduler performs its
 switches through out-of-line functions in the library (for example
-`context::resume()` and `context::suspend_with_cc()` in `src/context.cpp`),
+`context::resume()` in `src/context.cpp`),
 typically once per call, so its gain in Boost.Fiber programs can be smaller
 than the raw switch figures; measure the application before relying on the
 option for performance.]

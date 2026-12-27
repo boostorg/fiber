@@ -29,7 +29,8 @@ scheduler::release_terminated_() noexcept {
         BOOST_ASSERT( ctx->is_context( type::worker_context) );
         BOOST_ASSERT( ! ctx->is_context( type::pinned_context) );
         BOOST_ASSERT( this == ctx->get_scheduler() );
-        BOOST_ASSERT( ctx->is_resumable() );
+        // the fiber has ended
+        BOOST_ASSERT( ! ctx->is_resumable() );
         BOOST_ASSERT( ! ctx->worker_is_linked() );
         BOOST_ASSERT( ! ctx->ready_is_linked() );
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
@@ -170,7 +171,7 @@ scheduler::dispatch() noexcept {
     // release termianted context'
     release_terminated_();
     // return to main-context
-    return main_ctx_->suspend_with_cc();
+    return main_ctx_->resume_on_exit();
 }
 
 void
@@ -229,14 +230,14 @@ scheduler::terminate( detail::spinlock_lock & lk, context * ctx) noexcept {
     BOOST_ASSERT( ! ctx->terminated_is_linked() );
     BOOST_ASSERT( ctx->wait_queue_.empty() );
     // store the terminated fiber in the terminated-queue
-    // the dispatcher-context will call
+    // the dispatcher-context will call release_terminated_()
     ctx->terminated_link( terminated_queue_);
     // remove from the worker-queue
     ctx->worker_unlink();
     // release lock
     lk.unlock();
-    // resume another fiber
-    return algo_->pick_next()->suspend_with_cc();
+    // this fiber ends, resume another fiber
+    return algo_->pick_next()->resume_on_exit();
 }
 
 void

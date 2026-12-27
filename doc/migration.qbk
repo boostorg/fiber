@@ -19,6 +19,10 @@ Proposal [@https://wg21.link/P0876 P0876] (`std::fiber_context`) contains the sa
 restriction: the thread that resumes a fiber for the first time becomes its owning
 thread, and the owning thread never changes.
 
+A fiber also ends on its own thread. A __fiber__ object can be moved to another
+thread, and this thread can call __join__ or __detach__. It does not resume the fiber,
+but it might deallocate the stack of the fiber (see [link stack Stack allocation]).
+
 
 [heading Reason]
 

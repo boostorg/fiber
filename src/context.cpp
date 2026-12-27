@@ -22,13 +22,18 @@ namespace boost {
 namespace fibers {
 
 class main_context final : public context {
+private:
+    void deallocate_() noexcept override {
+        delete this;
+    }
+
 public:
     main_context() noexcept :
         context{ 1, type::main_context, launch::post } {
     }
 };
 
-class dispatcher_context final : public context {
+class dispatcher_context : public context {
 private:
     boost::context::fiber
 #if (defined(BOOST_USE_UCONTEXT)||defined(BOOST_USE_WINFIB))
@@ -42,30 +47,15 @@ private:
     }
 
 public:
-    dispatcher_context( boost::context::preallocated const& palloc, stack_allocator_wrapper&& salloc) :
+    explicit dispatcher_context( boost::context::preallocated const& palloc) :
         context{ 0, type::dispatcher_context, launch::post } {
-        c_ = boost::context::fiber{ std::allocator_arg, palloc, std::move(salloc),
+        c_ = boost::context::fiber{ std::allocator_arg, palloc, detail::keep_stack{},
                                     std::bind( & dispatcher_context::run_, this, std::placeholders::_1) };
 #if (defined(BOOST_USE_UCONTEXT)||defined(BOOST_USE_WINFIB))
         c_ = std::move( c_).resume();
 #endif
     }
 };
-
-static intrusive_ptr< context > make_dispatcher_context(stack_allocator_wrapper&& salloc) {
-    auto sctx = salloc.allocate();
-    // reserve space for control structure
-    void * storage = reinterpret_cast< void * >(
-            ( reinterpret_cast< uintptr_t >( sctx.sp) - static_cast< uintptr_t >( sizeof( dispatcher_context) ) )
-            & ~ static_cast< uintptr_t >( 0xff) );
-    void * stack_bottom = reinterpret_cast< void * >(
-            reinterpret_cast< uintptr_t >( sctx.sp) - static_cast< uintptr_t >( sctx.size) );
-    const std::size_t size = reinterpret_cast< uintptr_t >( storage) - reinterpret_cast< uintptr_t >( stack_bottom);
-    // placement new of context on top of fiber's stack
-    return intrusive_ptr< context >{
-        new ( storage) dispatcher_context{
-                boost::context::preallocated{ storage, size, sctx }, std::move( salloc) } };
-}
 
 // schwarz counter
 struct context_initializer {
@@ -101,7 +91,7 @@ struct context_initializer {
         // attach main context to scheduler
         sched->attach_main_context( main_ctx);
         // create and attach dispatcher context to scheduler
-        sched->attach_dispatcher_context( make_dispatcher_context(std::move(salloc)) );
+        sched->attach_dispatcher_context( make_context_on_stack< dispatcher_context >( std::move( salloc) ) );
         // make main context to active context
         active_ = main_ctx;
     }
@@ -112,7 +102,7 @@ struct context_initializer {
         BOOST_ASSERT( main_ctx->is_context( type::main_context) );
         scheduler * sched = main_ctx->get_scheduler();
         delete sched;
-        delete main_ctx;
+        intrusive_ptr_release( main_ctx);
     }
 };
 
@@ -249,16 +239,10 @@ context::yield() noexcept {
 }
 
 boost::context::fiber
-context::suspend_with_cc() noexcept {
-    context * prev = this;
-    // context_initializer::active_ will point to `this`
-    // prev will point to previous active context
-    std::swap( context_initializer::active_, prev);
-    // pass pointer to the context that resumes `this`
-    return std::move( c_).resume_with([prev](boost::context::fiber && c){
-                prev->c_ = std::move( c);
-                return boost::context::fiber{};
-            });
+context::resume_on_exit() noexcept {
+    // the ending fiber does not use context_initializer::active_ any more
+    context_initializer::active_ = this;
+    return std::move( c_);
 }
 
 boost::context::fiber
