@@ -123,7 +123,10 @@ support `std::exit()` in a fiber other than the main fiber.
 [note The thread waits for its detached fibers while it destroys its objects
 with thread storage duration. A `thread_local` object that was constructed after
 the first use of __boost_fiber__ in this thread has already been destroyed. A
-fiber that uses such an object must be joined.
+fiber that uses such an object must be joined. With __shared_work__ a fiber can
+be resumed on another thread: the `thread_local` variables of the thread it has
+left may be destroyed while the fiber still references them. Prefer joining
+fibers before leaving a thread (see [link migration Fibers and Threads]).
 
 The destructor of a `thread_local` object that was constructed before the first use
 is executed after the last fiber of the thread has terminated. It can still make a

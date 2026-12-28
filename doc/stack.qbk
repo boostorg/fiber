@@ -50,7 +50,9 @@ undefined behaviour.]
 [important The stack of a fiber is deallocated after the fiber has ended and no
 __fiber__ object refers to it any more. If another thread joins or detaches the fiber,
 `deallocate()` might be called by this thread instead of the thread that has called
-`allocate()`.]
+`allocate()`. With __shared_work__ a fiber can end on another thread than it
+started; the stack is released by the thread where the fiber ends (see [link
+migration Fibers and Threads]).]
 
 [note The memory for the stack is not required to be aligned; alignment takes
 place inside __econtext__.]

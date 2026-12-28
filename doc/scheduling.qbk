@@ -40,12 +40,23 @@ thread initialization needs to be further customized, such as when an existing a
 or a non-default stack allocator is to be used.
 
 A scheduler class must implement interface __algo__. __boost_fiber__ provides
-schedulers: __round_robin__ and, for the use with __boost_asio__,
-__asio_round_robin__.
+schedulers: __round_robin__, __shared_work__ and, for the use with
+__boost_asio__, __asio_round_robin__.
 
-A scheduler only manages the fibers of its own thread. A custom scheduler must not
-pass a fiber to the scheduler of another thread (see [link migration Fibers and
-Threads]).
+A scheduler normally manages the fibers of its own thread. A custom scheduler
+must not pass a fiber to the scheduler of another thread unless it is a
+migrating scheduler; __shared_work__ is the built-in exception (see [link
+migration Fibers and Threads]). A migrating scheduler must:
+
+* call __context_detach__ on a ready worker-context in `awakened()` in the
+  thread that owns it, before it makes the context available to other threads,
+* call `context::active()->attach(ctx)` in `pick_next()` before returning a
+  context taken from another thread,
+* never migrate a `type::pinned_context` (the main and dispatcher fibers of a
+  thread),
+* not access a context after `awakened()` has published it to other threads,
+* ensure that a suspended member thread is woken when work arrives, via
+  `notify()` or a shared condition variable.
 
 
 [class_heading algorithm]
@@ -71,6 +82,10 @@ fiber scheduler must implement.
             virtual void suspend_until( std::chrono::steady_clock::time_point const&) noexcept = 0;
 
             virtual void notify() noexcept = 0;
+
+            virtual void attach_thread_() noexcept;
+
+            virtual void detach_thread_() noexcept;
         };
 
         }}}
@@ -158,6 +173,32 @@ Windows it waits for one second at most, because Windows might already have
 terminated the other thread at the end of the process.]]
 ]
 
+[member_heading algorithm..attach_thread_]
+
+        virtual void attach_thread_() noexcept;
+
+[variablelist
+[[Effects:] [Called by the scheduler before a thread starts to use this
+algorithm. The default implementation does nothing.]]
+[[Throws:] [Nothing.]]
+[[Note:] [__shared_work__ uses this method to count the member threads.]]
+]
+
+[member_heading algorithm..detach_thread_]
+
+        virtual void detach_thread_() noexcept;
+
+[variablelist
+[[Effects:] [Called by the scheduler before a thread terminates or replaces
+this algorithm. From now on `pick_next()` and `has_ready_fibers()` only have to
+deal with the fibers that no other thread resumes. The default implementation
+does nothing.]]
+[[Throws:] [Nothing.]]
+[[Note:] [__shared_work__ uses this method to count the member threads. The
+method must be idempotent, because a scheduler can call it again in its
+destructor.]]
+]
+
 [class_heading round_robin]
 
 This class implements __algo__, scheduling fibers in round-robin fashion.
@@ -238,6 +279,141 @@ wakes `suspend_until()` via
 [[Throws:] [Nothing.]]
 ]
 
+
+[class_heading shared_work]
+
+This class implements __algo__. The ready worker fibers of all threads that
+installed `shared_work` are stored in one shared queue. A ready worker fiber is
+resumed by the thread that takes it from the queue: it migrates between threads.
+The main fiber and the dispatcher fiber of a thread are pinned and never enter
+the shared queue. See [link migration Fibers and Threads] for the restrictions
+that migrating fibers have to obey.
+
+        #include <boost/fiber/algo/shared_work.hpp>
+
+        namespace boost {
+        namespace fibers {
+        namespace algo {
+
+        class shared_work : public algorithm {
+            shared_work();
+            shared_work( bool suspend);
+
+            virtual void awakened( context *) noexcept;
+
+            virtual context * pick_next() noexcept;
+
+            virtual bool has_ready_fibers() const noexcept;
+
+            virtual void suspend_until( std::chrono::steady_clock::time_point const&) noexcept;
+
+            virtual void notify() noexcept;
+
+            virtual void attach_thread_() noexcept;
+
+            virtual void detach_thread_() noexcept;
+        };
+
+        }}}
+
+[heading Constructor]
+
+        shared_work();
+        shared_work( bool suspend);
+
+[variablelist
+[[Effects:] [Constructs a work-sharing scheduling algorithm.]]
+[[Throws:] [`system_error`]]
+[[Note:] [If `suspend` is `true`, an idle member thread blocks in
+`suspend_until()` until it is notified or the deadline expires. If `suspend` is
+`false` (the default), it polls the shared queue instead. Pass `true` for a
+thread pool whose idle threads should not spin.]]
+]
+
+[member_heading shared_work..awakened]
+
+        virtual void awakened( context * f) noexcept;
+
+[variablelist
+[[Effects:] [If `f` is a pinned context (the main or dispatcher fiber of this
+thread), it is added to the thread's own pinned queue. Otherwise `f` is detached
+with __context_detach__ and pushed into the shared ready queue of all member
+threads; a suspended member is woken.]]
+[[Throws:] [Nothing.]]
+]
+
+[member_heading shared_work..pick_next]
+
+        virtual context * pick_next() noexcept;
+
+[variablelist
+[[Returns:] [a fiber to resume, or `nullptr` if the thread has no pinned fiber
+and no shared fiber it may take.]]
+[[Throws:] [Nothing.]]
+[[Note:] [A shared fiber is taken from the front of the shared queue only if
+the queue is not empty, this thread may take shared fibers (it is a member, or
+no member remains, so the last thread leaving drains the queue) and either this
+thread has a shared turn left or it has no pinned context ready. A fiber taken
+from the shared queue is attached to this thread with
+`context::active()->attach(ctx)` before it is returned. When a pinned context
+is picked, the shared turn count is reloaded from the current queue size and,
+if shared fibers are ready, a suspended member is woken to pass the wake-up on.
+This keeps the main and dispatcher fibers from being starved.]]
+]
+
+[member_heading shared_work..has_ready_fibers]
+
+        virtual bool has_ready_fibers() const noexcept;
+
+[variablelist
+[[Returns:] [`true` if a pinned context other than the dispatcher fiber is ready
+for this thread, or if this thread can take a fiber from the shared queue.]]
+[[Throws:] [Nothing.]]
+]
+
+[member_heading shared_work..suspend_until]
+
+        virtual void suspend_until( std::chrono::steady_clock::time_point const& abs_time) noexcept;
+
+[variablelist
+[[Effects:] [If `suspend` was `false`, returns immediately. Otherwise suspends
+the thread while no fiber can be taken and `notify()` was not called, until
+`abs_time` expires or a member is woken through the shared queue.]]
+[[Throws:] [Nothing.]]
+[[Note:] [A member that leaves the algorithm does not wait for the shared queue
+to become empty. The last member drains the remaining shared fibers before it
+terminates.]]
+]
+
+[member_heading shared_work..notify]
+
+        virtual void notify() noexcept;
+
+[variablelist
+[[Effects:] [Requests a pending call of [member_link
+shared_work..suspend_until] to return.]]
+[[Throws:] [Nothing.]]
+]
+
+[member_heading shared_work..attach_thread_]
+
+        virtual void attach_thread_() noexcept;
+
+[variablelist
+[[Effects:] [Marks this thread as a member that takes fibers from the shared
+queue. Idempotent.]]
+[[Throws:] [Nothing.]]
+]
+
+[member_heading shared_work..detach_thread_]
+
+        virtual void detach_thread_() noexcept;
+
+[variablelist
+[[Effects:] [Marks this thread as no longer taking fibers from the shared
+queue. It leaves the shared fibers to the other member threads. Idempotent.]]
+[[Throws:] [Nothing.]]
+]
 
 
 [heading Custom Scheduler Fiber Properties]
@@ -503,6 +679,9 @@ of typical STL containers.
 
             void suspend() noexcept;
             void schedule( context *) noexcept;
+
+            void detach() noexcept;
+            void attach( context *) noexcept;
         };
 
         bool operator<( context const& l, context const& r) noexcept;
@@ -646,7 +825,36 @@ other frameworks. It is not intended to be directly invoked by a typical
 application program.]]
 [[Note:] [It is explicitly supported to call `schedule(ctx)` from a thread
 other than the one on which `*ctx` is currently suspended. The corresponding
-fiber will be resumed on its original thread in due course.]]
+fiber is resumed by the scheduler that owns `*ctx`: with __round_robin__ that is
+its original thread in due course, with __shared_work__ it may be resumed on any
+participating thread (see [link migration Fibers and Threads]).]]
+]
+
+[member_heading context..detach]
+
+        void detach() noexcept;
+
+[variablelist
+[[Effects:] [Removes `*this`, a ready worker-context, from the worker-queue and
+from the algorithm of the scheduler that owns it, so that it can be attached to
+another scheduler.]]
+[[Throws:] [Nothing.]]
+[[Note:] [A migrating algorithm calls `detach()` in `awakened()` in the thread
+that owns `*this`, before it makes `*this` available to other threads. A pinned
+context cannot be detached.]]
+]
+
+[member_heading context..attach]
+
+        void attach( context * ctx) noexcept;
+
+[variablelist
+[[Effects:] [Attaches the ready worker-context `ctx` to the scheduler of the
+current thread: `ctx` enters the worker-queue, gets this scheduler as owner and
+its properties are rebound to this scheduler's algorithm.]]
+[[Throws:] [Nothing.]]
+[[Note:] [A migrating algorithm calls `context::active()->attach(ctx)` in
+`pick_next()` before returning a context that was taken from another thread.]]
 ]
 
 [hding context_less..Non-member function [`operator<()]]

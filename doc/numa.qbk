@@ -142,9 +142,12 @@ NUMA-node.
 
 The example evaluates the NUMA topology with `boost::fibers::numa::topology()`
 and spawns for each logical cpu a thread that is pinned to this logical cpu.[br]
-A fiber is always executed by the same thread (see [link migration Fibers and
-Threads]). Because the thread is pinned, the fiber also stays on the same NUMA-node:
-its memory access is local if its data are allocated on this NUMA-node.
+With the default per-thread schedulers a fiber stays on its thread: because the
+thread is pinned, the fiber also stays on the same NUMA-node: its memory access
+is local if its data are allocated on this NUMA-node. With __shared_work__ ready
+fibers can move between threads, which invalidates NUMA locality; pinning
+threads only helps for per-thread schedulers (see [link migration Fibers and
+Threads]).
 
 
 [heading Synopsis]

@@ -70,17 +70,26 @@ In order to use multiple cores, launch fibers on several threads. The fibers of
 different threads can synchronize and exchange data. Please see [link migration
 Fibers and Threads] for more details.
 
-A fiber launched on a particular thread continues running on that thread: the
-library does not migrate fibers between threads. It might be unblocked (see
-[link blocking Blocking] below) by some other thread, but that only transitions
-the fiber from ["blocked] to ["ready] on its current thread [mdash] it does not
-cause the fiber to resume on the thread that unblocked it.
+The default scheduler keeps a fiber on the thread that launched it: it might be
+unblocked (see [link blocking Blocking] below) by some other thread, but that
+only transitions the fiber from ["blocked] to ["ready] on its current thread
+[mdash] it does not cause the fiber to resume on the thread that unblocked it.
+The scheduler __shared_work__ optionally shares ready worker fibers between all
+threads that installed it; a fiber can then resume on another participating
+thread.
+
+[warning A fiber that is resumed by another thread must not rely on
+`thread_local` variables, `errno`, `std::this_thread::get_id()` or other
+thread-local state: the compiler may cache the address of a `thread_local`
+object across a suspension and the function then accesses the object of the
+thread it left. See [link migration Fibers and Threads].]
 
 [#thread_local_storage]
 [heading thread-local storage]
-A fiber may access thread-local storage; however that storage
-will be shared among all fibers running on the same thread. For fiber-local
-storage, please see __fsp__.
+A `thread_local` variable belongs to the executing thread and is shared among
+all fibers running on that thread. With __shared_work__ a fiber can execute on
+different threads over its lifetime, so it must not rely on `thread_local`
+storage; use __fsp__ for state that belongs to a fiber.
 
 [#cross_thread_sync]
 [heading BOOST_FIBERS_NO_ATOMICS]

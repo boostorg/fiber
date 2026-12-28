@@ -35,16 +35,25 @@ cooperatively, rather than preemptively.
 Depending on the work-load several strategies of scheduling the fibers of a
 thread are possible that can be implemented on behalf of __algo__.
 
-A scheduler can not balance the load between threads, because a fiber is always
-resumed by the same thread (see [link migration Fibers and Threads]). Distribute
-tasks instead [footnote 1024cores.net:
+A scheduler does not move fibers between threads unless it shares them: the
+default schedulers resume each fiber on its original thread (see [link migration
+Fibers and Threads]). Distribute tasks instead, or let __shared_work__ share
+ready fibers [footnote 1024cores.net:
 [@http://www.1024cores.net/home/scalable-architecture/task-scheduling-strategies Task Scheduling Strategies]]:
 
 * work-sharing: the threads take tasks from a common queue, for instance a
-  [template_link buffered_channel] (see [link worker Running with worker threads])
+  [template_link buffered_channel] (see [link worker Running with worker threads]),
+  or ready fibers are shared directly by the scheduler __shared_work__
 
 * work-distribution: tasks are proactively distributed to idle threads or threads
   with low load, for instance through one channel per thread
+
+__shared_work__ keeps one common ready queue that all participating threads push
+to and pop from. This adds contention on the global queue and makes the ready
+fibers migrate between threads, so they must not use `thread_local` storage (see
+[link migration Fibers and Threads]). Distributing tasks through channels keeps
+every fiber on its thread and is the safe option when fibers need thread-local
+state.
 
 
 [heading TTAS locks]

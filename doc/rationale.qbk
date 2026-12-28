@@ -92,14 +92,16 @@ See also [link condition_variable_spurious_wakeups No Spurious Wakeups].
 
 [heading migrating fibers between threads]
 
-Fibers are not migrated between threads. The compiler may keep the address of a
-`thread_local` variable while a function is suspended. After a migration the
-function would access the variable of another thread.
-Therefore the schedulers `shared_work`, `work_stealing` and
-`numa::work_stealing` and the member function `context::detach()` have been
-removed.
+The default schedulers keep a fiber on its thread. The scheduler __shared_work__
+optionally shares ready worker fibers between all threads that installed it, so
+a fiber can be resumed by another thread. Migration is opt-in because the
+compiler may keep the address of a `thread_local` variable while a function is
+suspended: after a migration the function would access the variable of another
+thread. A migrating fiber must therefore not use `thread_local` storage (see
+[link migration Fibers and Threads]).
 
-See also [link migration Fibers and Threads].
+`shared_work` is the only migrating scheduler that was re-introduced;
+`work_stealing` and `numa::work_stealing` remain removed.
 
 
 [heading support for Boost.Asio]

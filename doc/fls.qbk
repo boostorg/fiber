@@ -14,6 +14,11 @@
 Fiber local storage allows a separate instance of a given data item for
 each fiber.
 
+[tip State that must follow a fiber when it is resumed on another thread with
+__shared_work__ belongs in __fsp__: it is stored per fiber and survives
+migration, while a `thread_local` variable belongs to the executing thread (see
+[link migration Fibers and Threads]).]
+
 [heading Cleanup at fiber exit]
 
 When a fiber exits, the objects associated with each __fsp__ instance are

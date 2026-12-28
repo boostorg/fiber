@@ -214,8 +214,10 @@ Some details need attention:
   this information. The fiber unlocks it only after the switch to the next fiber,
   so the completion handler never makes a fiber ready that is still running.
 * The completion handler might be called by another thread, but it does not
-  migrate the fiber to this thread. It passes the fiber to the scheduler that owns
-  the fiber.
+  resume the fiber itself. It passes the fiber to the scheduler that owns the
+  fiber. With __round_robin__ that scheduler resumes it on its own thread; with
+  __shared_work__ the next resume may be on another thread (apply the warning in
+  [link migration Fibers and Threads]).
 * As soon as the fiber is ready, it might return from `initiate()` and destroy
   `state`. Therefore the completion handler does not access `state` any more after
   it has made the fiber ready.

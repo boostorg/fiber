@@ -5,13 +5,48 @@
           http://www.boost.org/LICENSE_1_0.txt
 ]
 
+[/ import path is relative to this .qbk file]
+[import ../examples/work_sharing.cpp]
+[import ../src/algo/shared_work.cpp]
+
 [#migration]
 [section:migration Fibers and Threads]
 
-[heading A fiber stays on its thread]
+[warning
+A fiber that migrates between OS threads can no longer use `thread_local`
+variables, `errno`, `std::this_thread::get_id()`, `pthread_self()` or other
+thread-local state reliably. A compiler assumes that a function is executed by
+one thread from its beginning to its end. It may compute the address of a
+`thread_local` object (or of `__errno_location()`/`pthread_self()` results) once
+and reuse it after a call that suspends the fiber. After the fiber has been
+resumed by another thread, the function then reads or writes the object of the
+thread it left: a data race, or a use-after-destruction if that thread has
+already ended. This applies to every function on the stack of the fiber,
+including functions in other libraries.
 
-A fiber belongs to the thread that has launched it. Only this thread resumes the
-fiber: __boost_fiber__ does not migrate fibers between threads. If another thread
+GCC provides no switch to disable this optimization (GCC bug 26461, WONTFIX).
+Clang provides none either (LLVM issue 19551). MSVC `/GT` makes accesses to
+`__declspec(thread)` variables fiber-safe.
+
+Do not hold references or pointers to `thread_local` objects across a
+suspension point. Use __fsp__ for per-fiber state, re-fetch thread-local state
+only in code that is entered after the resume (and never cache its address),
+and do not hold a `std::mutex` or other thread-owned resources across a
+suspension. A function must not use `errno` or another thread-local value both
+before and after a call that may suspend: evaluate it before the suspension, or
+in a function that is entered after the resume.
+
+The scheduler resumes fibers. A __fiber__ object is a handle that may be moved to
+another thread for __join__ or __detach__. With __shared_work__ a fiber can end
+on another thread than it started, and its stack is released on the thread where
+it ends or by the thread that drops the last handle (see [link stack Stack
+allocation]). Destroying a joinable __fiber__ terminates the program.
+]
+
+[heading A fiber stays on its thread with the default schedulers]
+
+The default scheduler __round_robin__ (and the scheduler of the Asio
+integration) keeps a fiber on the thread that launched it. If another thread
 makes the fiber ready, for instance by unlocking a __mutex__, the fiber is passed
 to the scheduler of its own thread.
 
@@ -23,6 +58,92 @@ A fiber also ends on its own thread. A __fiber__ object can be moved to another
 thread, and this thread can call __join__ or __detach__. It does not resume the fiber,
 but it might deallocate the stack of the fiber (see [link stack Stack allocation]).
 
+[heading Optional migration with shared_work]
+
+The scheduler __shared_work__ makes ready worker fibers available to all threads
+that installed the algorithm. A ready worker fiber can be resumed by any
+participating thread: it yields or is made ready (including by a wake from
+another thread), enters the shared queue and is resumed by the next thread that
+takes it. The main fiber and the dispatcher fiber of a thread are pinned: they
+never migrate and never enter the shared queue.
+
+A thread joins the pool by calling
+[function_link use_scheduling_algorithm] as
+`use_scheduling_algorithm< algo::shared_work >( true);`. The call can be made
+when the thread already runs fibers: the scheduler of the thread is replaced and
+its ready fibers move to `shared_work`. `true` makes an idle thread block in
+`suspend_until()` instead of polling the shared queue; the default `false`
+polls.
+
+The scheduler maintains these rules:
+
+* A member thread that suspends is woken when a fiber is pushed into the shared
+  queue and when another thread passes on a wake-up after it picked a pinned
+  fiber.
+* Pinned contexts (main and dispatcher) get a turn after at most as many shared
+  picks as the number of ready shared fibers when they were selected, so
+  sleeping fibers, fibers notified by another thread and the main fiber are not
+  starved.
+* A thread that returns from its main function or replaces the algorithm leaves
+  the shared queue to the other member threads; it does not wait for the queue
+  to become empty. The last member drains the remaining shared fibers before it
+  terminates.
+* A thread that blocks outside the scheduler (for example in `std::mutex::lock`
+  or in a sleep) cannot run the fibers it owns.
+
+[heading Example of work sharing]
+
+In the example [@../../examples/work_sharing.cpp work_sharing.cpp] multiple
+worker fibers are created on the main thread. Each fiber gets a character as
+parameter at construction. This character is printed out ten times. Between each
+iteration the fiber calls __yield__. That puts the fiber in the shared ready
+queue. The next fiber ready to be executed is dequeued from the shared queue and
+resumed by any participating thread.
+
+[important A fiber that is resumed by another thread must not rely on
+`thread_local` variables; see the warning at the top of this section.]
+
+[main_ws]
+
+The start of the threads is synchronized with a barrier. The main fiber of each
+thread (including the main thread) is suspended until all worker fibers are
+complete. When the main fiber returns from __cond_wait__, the thread terminates:
+the main thread joins all other threads.
+
+[thread_fn_ws]
+
+Each worker fiber executes function `whatevah()` with character `me` as
+parameter. The fiber yields in a loop and prints out a message if it was
+migrated to another thread.
+
+[fiber_fn_ws]
+
+[heading Scheduling fibers]
+
+When __algo_awakened__ is called for a worker fiber, `shared_work` detaches the
+fiber from the scheduler of this thread and pushes it into the shared queue.
+
+[awakened_ws]
+
+When __algo_pick_next__ is called inside a thread, a shared fiber is dequeued,
+attached to this thread's scheduler and resumed in this thread.
+
+[pick_next_ws]
+
+The fiber scheduler `shared_work` is like `round_robin`, except that it
+shares a common ready queue among all participating threads. The ready queue
+and the member count live in a process-wide pool. A thread that returns from
+its main function leaves the pool; the last member drains the ready fibers that
+remain.
+
+[heading Exception state]
+
+With `fcontext`/`inline-asm` and libstdc++ or libc++abi, each fiber has its own
+exception state that travels with it during migration. With `ucontext`, `WinFiber`
+or MSVC the thread's exception state is used: do not call anything that may
+suspend the fiber inside a catch block or a destructor run by unwinding when
+another thread may resume it. In either case `thread_local` objects on the stack
+still break as warned above.
 
 [heading Reason]
 
@@ -43,7 +164,6 @@ If another thread resumed the fiber, `fn()` would still access the variable of t
 first thread. This is a data race. If the first thread has already terminated, the
 variable does not exist any more. The problem concerns each function on the stack
 of the fiber, including functions of other libraries.
-
 
 [heading Distribute tasks instead of fibers]
 

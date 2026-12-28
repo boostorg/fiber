@@ -90,6 +90,14 @@ Our example `priority_scheduler` doesn't override [member_link
 algorithm_with_properties..new_properties]: we're content with
 allocating `priority_props` instances on the heap.
 
+[note A scheduler that shares fibers with other threads must call
+__context_detach__ on a ready worker-context before passing it to another
+thread and `context::active()->attach(ctx)` before resuming it (see [link
+scheduling Scheduling] and [link migration Fibers and Threads]). When a context
+is attached, `attach_context_()` of `algorithm_with_properties<>` rebinds its
+properties to the new algorithm; the scheduler calls it from
+`attach_worker_context()`.]
+
 [heading Replace Default Scheduler]
 
 You must call [function_link use_scheduling_algorithm] or
