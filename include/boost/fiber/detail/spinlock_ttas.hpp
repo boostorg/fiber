@@ -47,7 +47,9 @@ public:
     spinlock_ttas( spinlock_ttas const&) = delete;
     spinlock_ttas & operator=( spinlock_ttas const&) = delete;
 
-    void lock() noexcept {
+    // Not inlined: the caller might suspend its fiber and lock again in another thread. The
+    // compiler would use the generator of the first thread, which might not exist any more.
+    BOOST_NOINLINE void lock() noexcept {
         static thread_local std::minstd_rand generator{ backoff_seed() };
         std::size_t collisions = 0 ;
         for (;;) {

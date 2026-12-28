@@ -50,7 +50,8 @@ public:
     spinlock_ttas_adaptive( spinlock_ttas_adaptive const&) = delete;
     spinlock_ttas_adaptive & operator=( spinlock_ttas_adaptive const&) = delete;
 
-    void lock() noexcept {
+    // not inlined, see spinlock_ttas
+    BOOST_NOINLINE void lock() noexcept {
         static thread_local std::minstd_rand generator{ backoff_seed() };
         std::size_t collisions = 0 ;
         for (;;) {

@@ -126,6 +126,10 @@ private:
     // returns the next context selected by the algorithm
     context * pick_next_() noexcept;
 
+    // The thread terminates and has no fiber left. Ready fibers are not contained in
+    // worker_queue_ if the algorithm shares them with other threads.
+    bool finished_() const noexcept;
+
 public:
     scheduler(algo::algorithm::ptr_t algo) noexcept;
 
@@ -166,6 +170,8 @@ public:
     void attach_dispatcher_context( intrusive_ptr< context >) noexcept;
 
     void attach_worker_context( context *) noexcept;
+
+    void detach_worker_context( context *) noexcept;
 };
 
 }}

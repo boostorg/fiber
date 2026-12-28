@@ -109,7 +109,11 @@ scheduler::sleep2ready_() noexcept {
             // reset sleep-tp
             ctx->tp_ = (std::chrono::steady_clock::time_point::max)();
             // false if the context has already been signaled
-            ctx->timed_out_ = ctx->sleep_waker_.wake();
+            ctx->timed_out_ = ctx->sleep_waker_.claim();
+            if ( ctx->timed_out_) {
+                // last access: the algorithm might pass the context to another thread
+                ctx->sleep_waker_.schedule();
+            }
         } else {
             break; // first context with now < deadline
         }
@@ -119,8 +123,10 @@ scheduler::sleep2ready_() noexcept {
 void
 scheduler::awakened_( context * ctx) noexcept {
     BOOST_ASSERT( ! ctx->ready_);
-    algo_->awakened( ctx);
     ctx->ready_ = true;
+    // last access: the algorithm might pass the context to another thread, which resumes and
+    // destroys it before awakened() returns
+    algo_->awakened( ctx);
 }
 
 context *
@@ -132,8 +138,14 @@ scheduler::pick_next_() noexcept {
     return ctx;
 }
 
+bool
+scheduler::finished_() const noexcept {
+    return shutdown_ && worker_queue_.empty() && ! algo_->has_ready_fibers();
+}
+
 scheduler::scheduler(algo::algorithm::ptr_t algo) noexcept :
     algo_{algo} {
+    algo_->attach_thread_();
 }
 
 scheduler::~scheduler() {
@@ -144,6 +156,7 @@ scheduler::~scheduler() {
     main_ctx_->release_fss_data_();
     // signal dispatcher-context termination
     shutdown_ = true;
+    algo_->detach_thread_();
     // resume pending fibers
     // by resuming dispatcher-context
     context::active()->suspend();
@@ -172,11 +185,11 @@ scheduler::dispatch() noexcept {
             // a completion handler has replaced the algorithm
             set_algo( std::move( next_algo_) );
         }
-        if ( shutdown_ && worker_queue_.empty() ) {
+        if ( finished_() ) {
             // all fibers of this thread have terminated, the dispatcher-context ends as
             // last one: its fiber-specific data were set by completion handlers
             dispatcher_ctx_->release_fss_data_();
-            if ( worker_queue_.empty() ) {
+            if ( finished_() ) {
                 break;
             }
             // a cleanup function has launched a fiber
@@ -206,7 +219,9 @@ scheduler::dispatch() noexcept {
             // so that ready-queue never becomes empty
             ctx->resume( dispatcher_ctx_.get() );
             BOOST_ASSERT( context::active() == dispatcher_ctx_.get() );
-        } else if ( nullptr == next_algo_) {
+        } else if ( nullptr == next_algo_ && ! ( shutdown_ && worker_queue_.empty() ) ) {
+            // If another thread has taken the last fiber of a terminating thread, then nobody
+            // would notify this thread any more.
             // no ready context, wait till signaled
             // set deadline to highest value
             std::chrono::steady_clock::time_point suspend_time =
@@ -405,6 +420,10 @@ scheduler::set_algo( algo::algorithm::ptr_t algo) noexcept {
         }
         algo->attach_context_( ctx);
     };
+    // The new algorithm is attached first. If both share the same fibers with other threads,
+    // the current one leaves them to the new one, otherwise the loop would never end.
+    algo->attach_thread_();
+    algo_->detach_thread_();
     // move remaining context in current scheduler to new one
     // has_ready_fibers() does not report the dispatcher-context
     algo_in_use_ = true;
@@ -412,8 +431,9 @@ scheduler::set_algo( algo::algorithm::ptr_t algo) noexcept {
         // The current algorithm might compare the properties of the contexts it still
         // contains. Therefore the properties are replaced one after the other.
         attach_to_new( ctx);
-        algo->awakened( ctx);
         ctx->ready_ = true;
+        // last access, see awakened_()
+        algo->awakened( ctx);
     }
     algo_in_use_ = false;
     // running and suspended context'
@@ -432,6 +452,9 @@ scheduler::set_algo( algo::algorithm::ptr_t algo) noexcept {
 #else
     algo_ = std::move( algo);
 #endif
+    if ( shutdown_) {
+        algo_->detach_thread_();
+    }
 }
 
 void
@@ -480,6 +503,28 @@ scheduler::attach_worker_context( context * ctx) noexcept {
     ctx->scheduler_ = this;
     algo_->attach_context_( ctx);
     // an attached context must belong at least to worker-queue
+}
+
+void
+scheduler::detach_worker_context( context * ctx) noexcept {
+    BOOST_ASSERT( nullptr != ctx);
+    BOOST_ASSERT( this == ctx->get_scheduler() );
+    BOOST_ASSERT( ! ctx->ready_is_linked() );
+#if ! defined(BOOST_FIBERS_NO_ATOMICS)
+    BOOST_ASSERT( ! ctx->remote_ready_is_linked() );
+#endif
+    BOOST_ASSERT( ! ctx->sleep_is_linked() );
+    BOOST_ASSERT( ! ctx->terminated_is_linked() );
+    BOOST_ASSERT( ctx->worker_is_linked() );
+    BOOST_ASSERT( ! ctx->is_context( type::pinned_context) );
+    ctx->worker_unlink();
+    ctx->scheduler_ = nullptr;
+    fiber_properties * props = ctx->get_properties();
+    if ( nullptr != props) {
+        // the algorithm of this thread might be destroyed before the context is attached again
+        props->set_algorithm( nullptr);
+    }
+    // a detached context must not belong to any queue
 }
 
 }}

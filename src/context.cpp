@@ -58,6 +58,12 @@ public:
     }
 };
 
+// A context might be resumed by another thread than the one that has suspended it (see
+// algo::shared_work), but a compiler assumes that a function is executed by one thread. It may
+// determine the address of a thread_local variable once and use it again after a context switch.
+// Therefore the functions that access the variables of context_initializer must not be inlined
+// into functions that might suspend a fiber, neither here nor by link-time optimization.
+
 // schwarz counter
 struct context_initializer {
     static thread_local context *   active_;
@@ -140,6 +146,7 @@ bool context::initialize_thread(algo::algorithm::ptr_t algo, stack_allocator_wra
     }
 }
 
+BOOST_NOINLINE
 context *
 context::active() noexcept {
     // initialized the first time control passes; per thread
@@ -147,6 +154,7 @@ context::active() noexcept {
     return context_initializer::active_;
 }
 
+BOOST_NOINLINE
 void
 context::reset_active() noexcept {
     context_initializer::active_ = nullptr;
@@ -172,6 +180,7 @@ context::get_id() const noexcept {
     return id{ const_cast< context * >( this) };
 }
 
+BOOST_NOINLINE
 void
 context::resume() noexcept {
     context * prev = this;
@@ -185,6 +194,7 @@ context::resume() noexcept {
             });
 }
 
+BOOST_NOINLINE
 void
 context::resume( detail::spinlock_lock & lk) noexcept {
     context * prev = this;
@@ -199,6 +209,7 @@ context::resume( detail::spinlock_lock & lk) noexcept {
             });
 }
 
+BOOST_NOINLINE
 void
 context::resume( context * ready_ctx) noexcept {
     context * prev = this;
@@ -254,6 +265,7 @@ context::yield() noexcept {
     get_scheduler()->yield( active_ctx);
 }
 
+BOOST_NOINLINE
 boost::context::fiber
 context::resume_on_exit() noexcept {
     // the ending fiber does not use context_initializer::active_ any more
@@ -347,6 +359,7 @@ bool context::wake(const size_t epoch) noexcept
     return true;
 }
 
+BOOST_NOINLINE
 void
 context::make_ready() noexcept {
     // Do not call active(), it creates a scheduler for this thread.
@@ -369,8 +382,9 @@ context::schedule( context * ctx) noexcept {
     BOOST_ASSERT( nullptr != get_scheduler() );
     BOOST_ASSERT( nullptr != ctx->get_scheduler() );
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
-    // the scheduler of a context never changes, because
-    // fibers are not migrated between threads
+    // The scheduler of a suspended context does not change: only its own thread detaches it,
+    // after it has been passed to scheduler::schedule(). A ready worker-context in a shared
+    // queue is attached to its new scheduler in pick_next() before it is resumed.
     if ( scheduler_ == ctx->get_scheduler() ) {
         // local
         get_scheduler()->schedule( ctx);
@@ -458,6 +472,12 @@ void
 context::sleep_unlink() noexcept {
     BOOST_ASSERT( sleep_is_linked() );
     sleep_hook_.unlink();
+}
+
+void
+context::detach() noexcept {
+    BOOST_ASSERT( context::active() != this);
+    get_scheduler()->detach_worker_context( this);
 }
 
 void

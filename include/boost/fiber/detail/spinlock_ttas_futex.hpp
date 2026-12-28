@@ -46,7 +46,8 @@ public:
     spinlock_ttas_futex( spinlock_ttas_futex const&) = delete;
     spinlock_ttas_futex & operator=( spinlock_ttas_futex const&) = delete;
 
-    void lock() noexcept {
+    // not inlined, see spinlock_ttas
+    BOOST_NOINLINE void lock() noexcept {
         static thread_local std::minstd_rand generator{ backoff_seed() };
         std::int32_t collisions = 0, retries = 0, expected = 0;
         // after max. spins or collisions suspend via futex

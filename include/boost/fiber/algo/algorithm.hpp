@@ -53,6 +53,17 @@ public:
     virtual void attach_context_( context *) noexcept {
     }
 
+    // Called by the scheduler before a thread uses this algorithm -- don't directly call.
+    virtual void attach_thread_() noexcept {
+    }
+
+    // Called by the scheduler before the thread terminates or replaces this algorithm -- don't
+    // directly call. From now on pick_next() and has_ready_fibers() only have to deal with the
+    // fibers that no other thread resumes. Overridden by algorithms that share fibers with
+    // other threads.
+    virtual void detach_thread_() noexcept {
+    }
+
     #if !defined(BOOST_EMBTC)
       
     friend void intrusive_ptr_add_ref( algorithm * algo) noexcept {

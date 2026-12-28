@@ -36,7 +36,8 @@ public:
     spinlock_rtm( spinlock_rtm const&) = delete;
     spinlock_rtm & operator=( spinlock_rtm const&) = delete;
 
-    void lock() noexcept {
+    // not inlined, see spinlock_ttas
+    BOOST_NOINLINE void lock() noexcept {
         static thread_local std::minstd_rand generator{ backoff_seed() };
         std::size_t collisions = 0 ;
         for ( std::size_t retries = 0; retries < BOOST_FIBERS_RETRY_THRESHOLD; ++retries) {

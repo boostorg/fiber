@@ -158,10 +158,12 @@ private:
 #endif
     detail::spinlock                                    splk_{};
     bool                                                terminated_{ false };
-    // the deadline of wait_until() has woken the context, only used by its own thread
+    // The next two members are only used by the thread that owns the context. It modifies them
+    // before it calls algorithm::awakened(), which might pass the context to another thread.
+    //
+    // the deadline of wait_until() has woken the context
     bool                                                timed_out_{ false };
-    // passed to algorithm::awakened(), but not returned by algorithm::pick_next() yet, only
-    // used by its own thread
+    // passed to algorithm::awakened(), but not returned by algorithm::pick_next() yet
     bool                                                ready_{ false };
     wait_queue                                          wait_queue_{};
 public:
@@ -409,7 +411,12 @@ public:
 
     void sleep_unlink() noexcept;
 
-    // the context belongs to the scheduler of this thread till it is destroyed
+    // Migrates a ready worker-context: algorithm::awakened() calls detach() in the thread that
+    // owns *this, before it makes *this available to other threads. algorithm::pick_next() calls
+    // context::active()->attach() in the thread that resumes the context next.
+    void detach() noexcept;
+
+    // the context belongs to the scheduler of this thread till it is detached or destroyed
     void attach( context *) noexcept;
 
     #if !defined(BOOST_EMBTC)
