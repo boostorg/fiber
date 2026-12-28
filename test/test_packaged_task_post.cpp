@@ -339,6 +339,19 @@ void test_packaged_task_reset_void() {
     }
 }
 
+// reset() abandons the shared state: nobody will make its future ready
+void test_packaged_task_reset_broken_promise() {
+    boost::fibers::packaged_task< int() > p( fn3);
+    boost::fibers::future< int > f1( p.get_future() );
+    p.reset();
+    BOOST_REQUIRE( boost::fibers::future_status::ready == f1.wait_for( std::chrono::seconds( 0) ) );
+    BOOST_CHECK_THROW( f1.get(), boost::fibers::broken_promise);
+
+    boost::fibers::future< int > f2( p.get_future() );
+    p();
+    BOOST_CHECK( 3 == f2.get() );
+}
+
 void test_packaged_task_get_future() {
     boost::fibers::packaged_task< int() > t1( fn3);
     BOOST_CHECK( t1.valid() );
@@ -545,6 +558,45 @@ void test_packaged_task_exec_void() {
     BOOST_CHECK( thrown);
 }
 
+void test_packaged_task_exec_ref_param() {
+    boost::fibers::packaged_task< void( int &) > t1( []( int & i){ ++i; });
+    boost::fibers::future< void > f1 = t1.get_future();
+    int i = 1;
+    t1( i);
+    f1.get();
+    BOOST_CHECK_EQUAL( 2, i);
+
+    // the argument is not copied
+    boost::fibers::packaged_task< std::string const*( std::string const&) > t2(
+        []( std::string const& s){ return & s; });
+    boost::fibers::future< std::string const* > f2 = t2.get_future();
+    const std::string s( 100, 'x');
+    t2( s);
+    BOOST_CHECK( & s == f2.get() );
+
+    boost::fibers::packaged_task< int( std::unique_ptr< int >) > t3(
+        []( std::unique_ptr< int > p){ return * p; });
+    boost::fibers::future< int > f3 = t3.get_future();
+    t3( std::unique_ptr< int >( new int( 7) ) );
+    BOOST_CHECK_EQUAL( 7, f3.get() );
+}
+
+// the function must not be executed a second time
+void test_packaged_task_exec_twice() {
+    int calls = 0;
+    boost::fibers::packaged_task< void() > t1( [&calls](){ ++calls; });
+    boost::fibers::packaged_task< int() > t2( [&calls](){ return ++calls; });
+    t1();
+    t2();
+    BOOST_CHECK_EQUAL( 2, calls);
+    BOOST_CHECK_THROW( t1(), boost::fibers::promise_already_satisfied);
+    BOOST_CHECK_THROW( t2(), boost::fibers::promise_already_satisfied);
+    BOOST_CHECK_EQUAL( 2, calls);
+    t1.reset();
+    t1();
+    BOOST_CHECK_EQUAL( 3, calls);
+}
+
 void test_packaged_task_exception() {
     // promise takes a copyable as return type
     boost::fibers::packaged_task< int() > t1( fn5);
@@ -663,6 +715,7 @@ boost::unit_test_framework::test_suite* init_unit_test_suite(int, char*[]) {
     test->add(BOOST_TEST_CASE(test_packaged_task_reset_destruction));
     test->add(BOOST_TEST_CASE(test_packaged_task_reset_move));
     test->add(BOOST_TEST_CASE(test_packaged_task_reset_void));
+    test->add(BOOST_TEST_CASE(test_packaged_task_reset_broken_promise));
     test->add(BOOST_TEST_CASE(test_packaged_task_get_future));
     test->add(BOOST_TEST_CASE(test_packaged_task_get_future_move));
     test->add(BOOST_TEST_CASE(test_packaged_task_get_future_void));
@@ -671,6 +724,8 @@ boost::unit_test_framework::test_suite* init_unit_test_suite(int, char*[]) {
     test->add(BOOST_TEST_CASE(test_packaged_task_exec_param));
     test->add(BOOST_TEST_CASE(test_packaged_task_exec_ref));
     test->add(BOOST_TEST_CASE(test_packaged_task_exec_void));
+    test->add(BOOST_TEST_CASE(test_packaged_task_exec_ref_param));
+    test->add(BOOST_TEST_CASE(test_packaged_task_exec_twice));
     test->add(BOOST_TEST_CASE(test_packaged_task_exception));
     test->add(BOOST_TEST_CASE(test_packaged_task_exception_move));
     test->add(BOOST_TEST_CASE(test_packaged_task_exception_void));

@@ -167,7 +167,8 @@ state].]]
 callable target `fn` is stored in the [link shared_state shared state] as if
 by [member_link promise..set_exception]. Otherwise, the value returned by `fn`
 is stored in the shared state as if by [member_link promise..set_value].]]
-[[Throws:] [__future_error__ with __no_state__.]]
+[[Throws:] [__future_error__ with __already_satisfied__ or __no_state__. In both
+cases the callable target is not invoked.]]
 ]
 
 [member_heading packaged_task..reset]
@@ -175,8 +176,9 @@ is stored in the shared state as if by [member_link promise..set_value].]]
         void reset();
 
 [variablelist
-[[Effects:] [Resets the [link shared_state shared state] and abandons the
-result of previous executions. A new shared state is constructed.]]
+[[Effects:] [Abandons the [link shared_state shared state] like the destructor:
+if it is not ready, __future_error__ with error condition __broken_promise__ is
+stored. A new shared state is constructed.]]
 [[Throws:] [__future_error__ with __no_state__.]]
 ]
 

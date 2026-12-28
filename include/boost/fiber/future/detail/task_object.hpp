@@ -54,14 +54,15 @@ public:
     }
 
     void run( Args && ... args) override final {
+        this->set_invoked_();
         try {
             this->set_value(
 #if defined(BOOST_NO_CXX17_STD_APPLY)
                     boost::context::detail::apply(
-                        fn_, std::make_tuple( std::forward< Args >( args) ... ) )
+                        fn_, std::forward_as_tuple( std::forward< Args >( args) ... ) )
 #else
                     std::apply(
-                        fn_, std::make_tuple( std::forward< Args >( args) ... ) )
+                        fn_, std::forward_as_tuple( std::forward< Args >( args) ... ) )
 #endif
                     );
 #if defined(BOOST_CONTEXT_HAS_CXXABI_H)
@@ -129,13 +130,14 @@ public:
     }
 
     void run( Args && ... args) override final {
+        this->set_invoked_();
         try {
 #if defined(BOOST_NO_CXX17_STD_APPLY)
             boost::context::detail::apply(
-                    fn_, std::make_tuple( std::forward< Args >( args) ... ) );
+                    fn_, std::forward_as_tuple( std::forward< Args >( args) ... ) );
 #else
             std::apply(
-                    fn_, std::make_tuple( std::forward< Args >( args) ... ) );
+                    fn_, std::forward_as_tuple( std::forward< Args >( args) ... ) );
 #endif
             this->set_value();
 #if defined(BOOST_CONTEXT_HAS_CXXABI_H)

@@ -126,9 +126,10 @@ public:
             throw packaged_task_uninitialized{};
         }
         packaged_task tmp;
-        tmp.task_ = task_;
-        task_ = tmp.task_->reset();
-        obtained_ = false;
+        tmp.task_ = task_->reset();
+        // tmp abandons the previous state: a fiber that still waits for its future gets
+        // the exception broken_promise
+        swap( tmp);
     }
 };
 

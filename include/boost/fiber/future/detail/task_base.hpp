@@ -10,6 +10,7 @@
 #include <boost/intrusive_ptr.hpp>
 
 #include <boost/fiber/detail/config.hpp>
+#include <boost/fiber/exceptions.hpp>
 #include <boost/fiber/future/detail/shared_state.hpp>
 
 #ifdef BOOST_HAS_ABI_HEADERS
@@ -22,6 +23,19 @@ namespace detail {
 
 template< typename R, typename ... Args >
 struct task_base : public shared_state< R > {
+private:
+    bool    invoked_{ false };
+
+protected:
+    // must be called before the function of the task is executed
+    void set_invoked_() {
+        if ( BOOST_UNLIKELY( invoked_) ) {
+            throw promise_already_satisfied{};
+        }
+        invoked_ = true;
+    }
+
+public:
     typedef intrusive_ptr< task_base >  ptr_type;
 
     virtual ~task_base() {
