@@ -15,6 +15,9 @@
 #include <boost/fiber/all.hpp>
 
 int main() {
+#if defined(BOOST_USE_UCONTEXT) || defined(BOOST_USE_WINFIB)
+    std::cout << "test skipped, Boost.Context does not support std::exit() in a fiber" << std::endl;
+#else
     // a failing test must not block the test run
     std::thread([](){
         std::this_thread::sleep_for( std::chrono::seconds( 30) );
@@ -30,4 +33,5 @@ int main() {
     f.join();
     std::cerr << "std::exit() has returned" << std::endl;
     std::_Exit( EXIT_FAILURE);
+#endif
 }
