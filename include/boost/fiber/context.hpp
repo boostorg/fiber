@@ -561,14 +561,14 @@ private:
 public:
     worker_context( boost::context::preallocated const& palloc,
                     launch policy,
-                    fiber_properties* properties,
+                    std::unique_ptr< fiber_properties > && properties,
                     Fn && fn, Arg ... arg) :
             context{ 1, type::worker_context, policy },
             fn_( std::forward< Fn >( fn) ),
             arg_( std::forward< Arg >( arg) ... ) {
-        if ( properties != nullptr ) {
-            set_properties(properties);
-            properties->set_context(this);
+        if ( properties) {
+            properties->set_context( this);
+            set_properties( properties.release() );
         }
         c_ = boost::context::fiber{ std::allocator_arg, palloc, detail::keep_stack{},
                                     std::bind( & worker_context::run_, this, std::placeholders::_1) };
@@ -584,10 +584,12 @@ static intrusive_ptr< context > make_worker_context_with_properties( launch poli
                                                      fiber_properties* properties,
                                                      StackAlloc && salloc,
                                                      Fn && fn, Arg ... arg) {
+    // destroys the properties if the stack can not be allocated or if fn can not be copied
+    std::unique_ptr< fiber_properties > guard{ properties };
     return make_context_on_stack< worker_context< Fn, Arg ... > >(
             std::forward< StackAlloc >( salloc),
             policy,
-            properties,
+            std::move( guard),
             std::forward< Fn >( fn),
             std::forward< Arg >( arg) ... );
 }

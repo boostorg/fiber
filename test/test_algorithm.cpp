@@ -9,6 +9,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <memory>
+#include <new>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <typeinfo>
@@ -186,7 +189,7 @@ void test_own_properties() {
         props->set_priority( 5);
         boost::fibers::fiber f(
             boost::fibers::launch::dispatch,
-            static_cast< boost::fibers::fiber_properties * >( props),
+            props,
             [&priority](){
                 priority_props & props = boost::this_fiber::properties< priority_props >();
                 priority[0] = props.get_priority();
@@ -199,10 +202,7 @@ void test_own_properties() {
     run([&priority](){
         priority_props * props = new priority_props( nullptr);
         props->set_priority( 5);
-        boost::fibers::fiber f(
-            boost::fibers::launch::post,
-            static_cast< boost::fibers::fiber_properties * >( props),
-            [](){});
+        boost::fibers::fiber f( boost::fibers::launch::post, props, [](){});
         f.properties< priority_props >().set_priority( 7);
         priority[2] = f.properties< priority_props >().get_priority();
         f.join();
@@ -210,6 +210,79 @@ void test_own_properties() {
     BOOST_CHECK_EQUAL( 5, priority[0]);
     BOOST_CHECK_EQUAL( 6, priority[1]);
     BOOST_CHECK_EQUAL( 7, priority[2]);
+}
+
+struct counted_props : public boost::fibers::fiber_properties {
+    static int  instances;
+
+    counted_props() :
+        fiber_properties( nullptr) {
+        ++instances;
+    }
+
+    ~counted_props() {
+        --instances;
+    }
+};
+
+int counted_props::instances = 0;
+
+void test_properties_constructors() {
+    int sum = 0, instances = 0;
+    run([&sum,&instances](){
+        boost::fibers::fixedsize_stack salloc;
+        auto fn = [&sum]( int i){
+            boost::this_fiber::properties< counted_props >();
+            sum += i;
+        };
+        boost::fibers::fiber f1( new counted_props(), fn, 1);
+        boost::fibers::fiber f2( boost::fibers::launch::dispatch, new counted_props(), fn, 2);
+        boost::fibers::fiber f3( new counted_props(), std::allocator_arg, salloc, fn, 4);
+        boost::fibers::fiber f4( boost::fibers::launch::post, new counted_props(), std::allocator_arg, salloc, fn, 8);
+        // a pointer to the base class and a variable
+        boost::fibers::fiber_properties * props = new counted_props();
+        boost::fibers::fiber f5( props, fn, 16);
+        instances = counted_props::instances;
+        f1.join();
+        f2.join();
+        f3.join();
+        f4.join();
+        f5.join();
+    });
+    BOOST_CHECK_EQUAL( 31, sum);
+    BOOST_CHECK_EQUAL( 5, instances);
+    BOOST_CHECK_EQUAL( 0, counted_props::instances);
+}
+
+struct failing_allocator {
+    boost::context::stack_context allocate() {
+        throw std::bad_alloc();
+    }
+
+    void deallocate( boost::context::stack_context &) noexcept {
+    }
+};
+
+struct failing_copy {
+    failing_copy() = default;
+
+    failing_copy( failing_copy const&) {
+        throw std::runtime_error("copy");
+    }
+
+    void operator()() {
+    }
+};
+
+// the fiber can not be created
+void test_properties_are_destroyed() {
+    BOOST_CHECK_THROW(
+        boost::fibers::fiber( new counted_props(), std::allocator_arg, failing_allocator{}, [](){}),
+        std::bad_alloc);
+    BOOST_CHECK_EQUAL( 0, counted_props::instances);
+    const failing_copy fn{};
+    BOOST_CHECK_THROW( boost::fibers::fiber( new counted_props(), fn), std::runtime_error);
+    BOOST_CHECK_EQUAL( 0, counted_props::instances);
 }
 
 // The algorithm is replaced while fibers wait and other fibers are ready.
@@ -278,6 +351,8 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_property_change) );
     test->add( BOOST_TEST_CASE( & test_properties_launch_dispatch) );
     test->add( BOOST_TEST_CASE( & test_own_properties) );
+    test->add( BOOST_TEST_CASE( & test_properties_constructors) );
+    test->add( BOOST_TEST_CASE( & test_properties_are_destroyed) );
     test->add( BOOST_TEST_CASE( & test_replaced_algorithm) );
     test->add( BOOST_TEST_CASE( & test_replaced_properties) );
 

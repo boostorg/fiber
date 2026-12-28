@@ -226,6 +226,18 @@ be entered when the fiber scheduler has a chance to resume it later.]]
             template< typename __StackAllocator__, typename Fn, typename ... Args >
             fiber( ``[link class_launch `launch`]``, __allocator_arg_t__, StackAllocator &&, Fn &&, Args && ...);
 
+            template< typename Fn, typename ... Args >
+            fiber( ``[class_link fiber_properties]`` *, Fn &&, Args && ...);
+
+            template< typename Fn, typename ... Args >
+            fiber( ``[link class_launch `launch`]``, ``[class_link fiber_properties]`` *, Fn &&, Args && ...);
+
+            template< typename __StackAllocator__, typename Fn, typename ... Args >
+            fiber( ``[class_link fiber_properties]`` *, __allocator_arg_t__, StackAllocator &&, Fn &&, Args && ...);
+
+            template< typename __StackAllocator__, typename Fn, typename ... Args >
+            fiber( ``[link class_launch `launch`]``, ``[class_link fiber_properties]`` *, __allocator_arg_t__, StackAllocator &&, Fn &&, Args && ...);
+
             ~fiber();
 
             fiber( fiber const&) = delete;
@@ -290,15 +302,35 @@ be entered when the fiber scheduler has a chance to resume it later.]]
         fiber( ``[link class_launch `launch`]`` policy, __allocator_arg_t__, StackAllocator && salloc,
                Fn && fn, Args && ... args);
 
+        template< typename Fn, typename ... Args >
+        fiber( ``[class_link fiber_properties]`` * properties, Fn && fn, Args && ... args);
+
+        template< typename Fn, typename ... Args >
+        fiber( ``[link class_launch `launch`]`` policy, ``[class_link fiber_properties]`` * properties,
+               Fn && fn, Args && ... args);
+
+        template< typename __StackAllocator__, typename Fn, typename ... Args >
+        fiber( ``[class_link fiber_properties]`` * properties, __allocator_arg_t__, StackAllocator && salloc,
+               Fn && fn, Args && ... args);
+
+        template< typename __StackAllocator__, typename Fn, typename ... Args >
+        fiber( ``[link class_launch `launch`]`` policy, ``[class_link fiber_properties]`` * properties,
+               __allocator_arg_t__, StackAllocator && salloc, Fn && fn, Args && ... args);
+
 [variablelist
-[[Preconditions:] [`Fn` must be copyable or movable.]]
+[[Preconditions:] [`Fn` must be copyable or movable. `properties` was allocated
+with `new`, its base class `fiber_properties` was constructed with `nullptr`.]]
 [[Effects:] [`fn` is copied or moved into internal storage for access by the
 new fiber. If [class_link launch] is specified (or defaulted) to
 `post`, the new fiber is marked ["ready] and will be entered at the next
 opportunity. If `launch` is specified as `dispatch`, the calling fiber
-is suspended and the new fiber is entered immediately.]]
+is suspended and the new fiber is entered immediately. The new fiber takes
+ownership of `properties`, see [link custom_own_properties Pass Properties to a
+Fiber].]]
 [[Postconditions:] [`*this` refers to the newly created fiber of execution.]]
-[[Throws:] [__fiber_error__ if an error occurs.]]
+[[Throws:] [`std::bad_alloc` if the stack can not be allocated. Exceptions
+thrown by copy- or move-operations of `fn` and `args`. The properties are
+destroyed in this case.]]
 [[Note:] [__StackAllocator__ is required to allocate a stack for the internal
 __econtext__. If `StackAllocator` is not explicitly passed, the default stack
 allocator depends on `BOOST_USE_SEGMENTED_STACKS`: if defined, you will get a

@@ -25,6 +25,14 @@ namespace detail {
 template< typename X, typename Y >
 using disable_overload = boost::context::detail::disable_overload< X, Y >;
 
+// Disables a constructor with a parameter Y && in favour of another one with a parameter X.
+// disable_overload only does this if X is a class: it has no effect for an enumeration or a
+// pointer.
+template< typename X, typename Y >
+using disable_if_convertible = typename std::enable_if<
+        ! std::is_convertible< Y, X >::value
+    >::type;
+
 }}}
 
 #ifdef BOOST_HAS_ABI_HEADERS

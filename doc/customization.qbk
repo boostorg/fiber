@@ -117,4 +117,21 @@ immediately set relevant properties -- such as, for instance, its priority.
 Your custom scheduler can then make use of this information next time the
 fiber manager calls [member_link algorithm_with_properties..pick_next].
 
+[#custom_own_properties]
+[heading Pass Properties to a Fiber]
+
+You can also create the properties yourself and pass them to the constructor of
+the fiber. They are complete before the fiber becomes ready the first time, and
+before a fiber launched with `launch::dispatch` is entered. Pass `nullptr`
+instead of a `context*` to the constructor of your `fiber_properties` subclass.
+The fiber takes ownership of the properties.
+
+        priority_props * props = new priority_props( nullptr);
+        props->set_priority( 5);
+        boost::fibers::fiber f( props, fn);
+
+If the class of the properties does not match the custom scheduler, the
+properties are replaced by the result of [member_link
+algorithm_with_properties..new_properties].
+
 [endsect]

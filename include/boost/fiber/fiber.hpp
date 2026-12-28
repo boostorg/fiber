@@ -55,8 +55,9 @@ public:
     template< typename Fn,
               typename ... Arg,
               typename = detail::disable_overload< fiber, Fn >,
-              typename = detail::disable_overload< launch, Fn >,
-              typename = detail::disable_overload< std::allocator_arg_t, Fn >
+              typename = detail::disable_if_convertible< launch, Fn >,
+              typename = detail::disable_overload< std::allocator_arg_t, Fn >,
+              typename = detail::disable_if_convertible< fiber_properties *, Fn >
     >
 #if BOOST_COMP_GNUC < 50000000
     explicit fiber( Fn && fn, Arg && ... arg) :
@@ -70,7 +71,8 @@ public:
 
     template< typename Fn,
               typename ... Arg,
-              typename = detail::disable_overload< fiber, Fn >
+              typename = detail::disable_overload< fiber, Fn >,
+              typename = detail::disable_if_convertible< fiber_properties *, Fn >
     >
 #if BOOST_COMP_GNUC < 50000000
     fiber( launch policy, Fn && fn, Arg && ... arg) :
@@ -114,7 +116,7 @@ public:
     template< typename Fn,
               typename ... Arg,
               typename = detail::disable_overload< fiber, Fn >,
-              typename = detail::disable_overload< launch, Fn >,
+              typename = detail::disable_if_convertible< launch, Fn >,
               typename = detail::disable_overload< std::allocator_arg_t, Fn >
     >
 #if BOOST_COMP_GNUC < 50000000
