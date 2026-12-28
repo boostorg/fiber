@@ -435,6 +435,21 @@ void test_recursive_timed_mutex() {
     boost::fibers::fiber( boost::fibers::launch::post, & do_test_recursive_timed_mutex).join();
 }
 
+// try_lock() must not suspend a fiber that owns the mutex
+template< typename M >
+void test_try_lock_does_not_suspend() {
+    M mtx;
+    bool other = false;
+    boost::fibers::fiber f(
+        boost::fibers::launch::post,
+        [&other](){ other = true; });
+    BOOST_CHECK( mtx.try_lock() );
+    BOOST_CHECK( ! other);
+    mtx.unlock();
+    f.join();
+    BOOST_CHECK( other);
+}
+
 // if the time has already passed, the functions behave like try_lock()
 template< typename M >
 void test_try_lock_until_expired() {
@@ -521,6 +536,10 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_recursive_mutex) );
     test->add( BOOST_TEST_CASE( & test_timed_mutex) );
     test->add( BOOST_TEST_CASE( & test_recursive_timed_mutex) );
+    test->add( BOOST_TEST_CASE( & test_try_lock_does_not_suspend< boost::fibers::mutex >) );
+    test->add( BOOST_TEST_CASE( & test_try_lock_does_not_suspend< boost::fibers::recursive_mutex >) );
+    test->add( BOOST_TEST_CASE( & test_try_lock_does_not_suspend< boost::fibers::timed_mutex >) );
+    test->add( BOOST_TEST_CASE( & test_try_lock_does_not_suspend< boost::fibers::recursive_timed_mutex >) );
     test->add( BOOST_TEST_CASE( & test_try_lock_until_expired< boost::fibers::timed_mutex >) );
     test->add( BOOST_TEST_CASE( & test_try_lock_until_expired< boost::fibers::recursive_timed_mutex >) );
     test->add( BOOST_TEST_CASE( & test_unlock_before_timeout< boost::fibers::timed_mutex >) );

@@ -68,13 +68,16 @@ recursive_timed_mutex::try_lock() noexcept {
     if ( nullptr == owner_) {
         owner_ = active_ctx;
         count_ = 1;
-    } else if ( active_ctx == owner_) {
+        return true;
+    }
+    if ( active_ctx == owner_) {
         ++count_;
+        return true;
     }
     lk.unlock();
     // let other fiber release the lock
     active_ctx->yield();
-    return active_ctx == owner_;
+    return false;
 }
 
 void
