@@ -20,6 +20,7 @@
 #include <boost/filesystem/fstream.hpp>
 
 #include "boost/fiber/exceptions.hpp"
+#include "../fake_distance.hpp"
 
 #ifdef BOOST_HAS_ABI_HEADERS
 # include BOOST_ABI_PREFIX
@@ -97,6 +98,14 @@ public:
     }
 };
 
+// returns an empty string if the file does not exist
+std::string read_line( fs::path const& path) {
+    fs::ifstream file{ path };
+    std::string content;
+    std::getline( file, content);
+    return content;
+}
+
 std::set< std::uint32_t > ids_from_line( std::string const& content) {
     std::set< std::uint32_t > ids;
     std::vector< std::string > v1;
@@ -131,7 +140,10 @@ std::vector< std::uint32_t > distance_from_line( std::string const& content) {
     al::split( v1, content, al::is_any_of(" ") );
     for ( std::string entry : v1) {
         al::trim( entry);
-        BOOST_ASSERT( ! entry.empty() );
+        if ( entry.empty() ) {
+            // the line starts with a space if node 0 is offline
+            continue;
+        }
         distance.push_back( std::stoul( entry) );
     }
     return distance;
@@ -147,10 +159,7 @@ BOOST_FIBERS_DECL
 std::vector< node > topology() {
     std::vector< node > topo;
     // 1. parse list of CPUs which are online
-    fs::ifstream fs_online{ fs::path("/sys/devices/system/cpu/online") };
-    std::string content;
-    std::getline( fs_online, content);
-    std::set< std::uint32_t > cpus = ids_from_line( content);
+    std::set< std::uint32_t > cpus = ids_from_line( read_line( "/sys/devices/system/cpu/online") );
     if ( cpus.empty() ) {
         // parsing cpus failed
         return topo;
@@ -181,21 +190,27 @@ std::vector< node > topology() {
             map[0].logical_cpus.insert( cpu_id);
         }
     }
-    for ( auto entry : map) {
-        // NUMA-node distance
-        fs::path distance_path{
-            fs::path{ "/sys/devices/system/node" } /
-            ( "node" + std::to_string( entry.second.id) ) / "distance" };
-        if ( fs::exists( distance_path) ) {
-            fs::ifstream fs_distance{ distance_path };
-            std::string content;
-            std::getline( fs_distance, content);
-            entry.second.distance = distance_from_line( content);
-            topo.push_back( entry.second);
-        } else {
-            // fake NUMA distance
-            entry.second.distance.push_back( 10);
-            topo.push_back( entry.second);
+    for ( auto const& entry : map) {
+        topo.push_back( entry.second);
+    }
+    // 3. NUMA-node distance, nodes that are offline keep the default value
+    fake_distance( topo);
+    const fs::path node_path{ "/sys/devices/system/node" };
+    const std::set< std::uint32_t > online = ids_from_line( read_line( node_path / "online") );
+    for ( node & n : topo) {
+        const std::vector< std::uint32_t > distance = distance_from_line(
+                read_line( node_path / ( "node" + std::to_string( n.id) ) / "distance") );
+        // contains one value for each node that is online, in ascending order of the IDs
+        if ( distance.size() != online.size() ) {
+            continue;
+        }
+        std::vector< std::uint32_t >::const_iterator d = distance.begin();
+        for ( std::uint32_t id : online) {
+            if ( n.distance.size() <= id) {
+                // the node does not contain a CPU
+                n.distance.resize( id + 1, 20);
+            }
+            n.distance[id] = * d++;
         }
     }
     return topo;

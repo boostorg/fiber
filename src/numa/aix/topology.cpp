@@ -14,6 +14,8 @@ extern "C" {
 
 #include <system_error>
 
+#include "../fake_distance.hpp"
+
 #ifdef BOOST_HAS_ABI_HEADERS
 # include BOOST_ABI_PREFIX
 #endif
@@ -66,13 +68,7 @@ std::vector< node > topology() {
             break;
         }
     }
-    // fake NUMA distance
-    std::size_t size = topo.size();
-    for ( auto & n : topo) {
-        for ( std::size_t i = 0; i < size; ++i) {
-            n.distance.push_back( n.id == i ? 10 : 20);
-        }
-    }
+    fake_distance( topo);
     return topo;
 }
 

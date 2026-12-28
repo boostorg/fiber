@@ -215,7 +215,8 @@ remote memory.]]
 have a distance > `10`. The index in the array corresponds to the ID `id`
 of the NUMA-node. At the moment only Linux returns the correct distances,
 for all other operating systems remote NUMA-nodes get a default value of
-`20`.]]
+`20`. If the IDs have gaps, because a NUMA-node is offline for instance, the
+array contains `20` for the missing NUMA-nodes.]]
 ]
 
 [ns_operator_heading numa..node..operator_less..operator<]
