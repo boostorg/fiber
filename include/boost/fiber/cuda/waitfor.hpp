@@ -8,7 +8,6 @@
 #define BOOST_FIBERS_CUDA_WAITFOR_H
 
 #include <initializer_list>
-#include <mutex>
 #include <set>
 #include <tuple>
 #include <vector>
@@ -20,7 +19,7 @@
 #include <boost/fiber/detail/config.hpp>
 #include <boost/fiber/detail/is_all_same.hpp>
 #include <boost/fiber/detail/one_shot_event.hpp>
-#include <boost/fiber/mutex.hpp>
+#include <boost/fiber/detail/spinlock.hpp>
 
 #ifdef BOOST_HAS_ABI_HEADERS
 #  include BOOST_ABI_PREFIX
@@ -134,7 +133,8 @@ public:
     }
 
     void notify( cudaStream_t st, cudaError_t status) noexcept {
-        std::unique_lock< mutex > lk{ mtx_ };
+        // not a fibers::mutex: it would create a scheduler for the thread of the CUDA runtime
+        boost::fibers::detail::spinlock_lock lk{ splk_ };
         stx_.erase( st);
         results_.push_back( std::make_tuple( st, status) );
         const bool last = stx_.empty();
@@ -161,7 +161,7 @@ private:
     };
 #endif
     boost::fibers::detail::one_shot_event                   event_{};
-    mutex                                                   mtx_{};
+    boost::fibers::detail::spinlock                         splk_{};
     std::set< cudaStream_t >                                stx_;
     std::vector< std::tuple< cudaStream_t, cudaError_t > >  results_;
 #ifdef BOOST_FIBER_CUDA_USE_LAUNCHHOSTFUNC

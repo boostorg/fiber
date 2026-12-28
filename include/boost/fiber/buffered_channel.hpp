@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <thread>
 #include <type_traits>
 #include <utility>
 
@@ -91,6 +92,22 @@ private:
         return closed_;
     }
 
+    // Copying or moving a value might suspend the fiber that owns the spinlock. Therefore
+    // other fibers of the same thread have to continue in the meantime.
+    detail::spinlock_lock lock_() const noexcept {
+        detail::spinlock_lock lk{ splk_, std::defer_lock };
+        while ( ! lk.try_lock() ) {
+            context * active_ctx = context::active();
+            if ( BOOST_LIKELY( nullptr != active_ctx) ) {
+                active_ctx->yield();
+            } else {
+                // the thread terminates, its scheduler has already been destroyed
+                std::this_thread::yield();
+            }
+        }
+        return lk;
+    }
+
     template< typename U >
     void push_value_( U && value) {
         notify_on_exception guard{ waiting_producers_ };
@@ -122,12 +139,7 @@ private:
 
     template< typename U >
     channel_op_status try_push_impl_( U && value) {
-        detail::spinlock_lock lk{splk_, std::defer_lock};
-        for(;;) {
-            if(lk.try_lock())
-                break;
-            context::active()->yield();
-        }
+        detail::spinlock_lock lk = lock_();
         if ( BOOST_UNLIKELY( is_closed_() ) ) {
             return channel_op_status::closed;
         }
@@ -144,11 +156,7 @@ private:
             std::chrono::steady_clock::time_point const* timeout_time = nullptr) {
         context * active_ctx = context::active();
         for (;;) {
-            detail::spinlock_lock lk{splk_, std::try_to_lock};
-            if (!lk) {
-                active_ctx->yield();
-                continue;
-            }
+            detail::spinlock_lock lk = lock_();
             if ( BOOST_UNLIKELY( is_closed_() ) ) {
                 return channel_op_status::closed;
             }
@@ -179,11 +187,7 @@ private:
             std::chrono::steady_clock::time_point const* timeout_time = nullptr) {
         context * active_ctx = context::active();
         for (;;) {
-            detail::spinlock_lock lk{splk_, std::try_to_lock};
-            if (!lk) {
-                active_ctx->yield();
-                continue;
-            }
+            detail::spinlock_lock lk = lock_();
             if ( is_empty_() ) {
                 if ( BOOST_UNLIKELY( is_closed_() ) ) {
                     return channel_op_status::closed;
@@ -226,22 +230,12 @@ public:
     buffered_channel & operator=( buffered_channel const&) = delete;
 
     bool is_closed() const noexcept {
-        detail::spinlock_lock lk{splk_, std::defer_lock};
-        for(;;) {            
-            if(lk.try_lock())
-                break;
-            context::active()->yield();            
-        }
+        detail::spinlock_lock lk = lock_();
         return is_closed_();
     }
 
     void close() noexcept {
-        detail::spinlock_lock lk{splk_, std::defer_lock};
-        for(;;) {            
-            if(lk.try_lock())
-                break;
-            context::active()->yield();            
-        }
+        detail::spinlock_lock lk = lock_();
         if ( ! closed_) {
             closed_ = true;
             waiting_producers_.notify_all();
@@ -290,12 +284,7 @@ public:
     }
 
     channel_op_status try_pop( value_type & value) {
-        detail::spinlock_lock lk{splk_, std::defer_lock};
-        for(;;) {            
-            if(lk.try_lock())
-                break;
-            context::active()->yield();            
-        }
+        detail::spinlock_lock lk = lock_();
         if ( is_empty_() ) {
             return is_closed_()
                 ? channel_op_status::closed
@@ -312,11 +301,7 @@ public:
     value_type value_pop() {
         context * active_ctx = context::active();
         for (;;) {
-            detail::spinlock_lock lk{splk_, std::try_to_lock};
-            if (!lk) {
-                active_ctx->yield();
-                continue;
-            }
+            detail::spinlock_lock lk = lock_();
             if ( is_empty_() ) {
                 if ( BOOST_UNLIKELY( is_closed_() ) ) {
                     throw fiber_error{

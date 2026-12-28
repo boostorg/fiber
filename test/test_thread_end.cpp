@@ -7,11 +7,17 @@
 // If a thread makes a fiber of another thread ready, it calls notify() of the scheduling
 // algorithm of this thread. The other thread might resume the fiber and terminate before
 // notify() has returned. The algorithm must not be destroyed until then.
+//
+// The thread that makes the fiber ready does not need a scheduler of its own.
 
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <thread>
+#include <vector>
 
 #include <boost/config.hpp>
 #include <boost/test/unit_test.hpp>
@@ -141,6 +147,102 @@ void test_no_busy_waiting() {
     t.join();
     BOOST_CHECK_GT( std::size_t( 10), count);
 }
+
+// a thread that only signals fibers of other threads must not get a scheduler
+void test_signal_without_scheduler() {
+    boost::fibers::promise< void > p;
+    boost::fibers::future< void > f = p.get_future();
+    boost::fibers::unbuffered_channel< int > chan;
+    boost::fibers::mutex mtx;
+    boost::fibers::condition_variable cond;
+    boost::fibers::condition_variable_any cond_any;
+    std::vector< boost::fibers::fiber > fibers;
+    fibers.emplace_back( boost::fibers::launch::dispatch, [&f](){ f.wait(); });
+    fibers.emplace_back( boost::fibers::launch::dispatch, [&chan](){
+        int value;
+        BOOST_CHECK( boost::fibers::channel_op_status::closed == chan.pop( value) );
+    });
+    fibers.emplace_back( boost::fibers::launch::dispatch, [&mtx,&cond](){
+        std::unique_lock< boost::fibers::mutex > lk( mtx);
+        cond.wait( lk);
+    });
+    fibers.emplace_back( boost::fibers::launch::dispatch, [&mtx,&cond_any](){
+        std::unique_lock< boost::fibers::mutex > lk( mtx);
+        cond_any.wait( lk);
+    });
+    bool initialized = false;
+    std::thread t([&](){
+        p.set_value();
+        chan.close();
+        cond.notify_one();
+        cond_any.notify_all();
+        // returns false if the thread already has a scheduler
+        initialized = boost::fibers::initialize_thread(
+                new boost::fibers::algo::round_robin(),
+                boost::fibers::make_stack_allocator_wrapper< boost::fibers::default_stack >() );
+    });
+    for ( boost::fibers::fiber & fb : fibers) {
+        fb.join();
+    }
+    t.join();
+    BOOST_CHECK( initialized);
+}
+
+struct at_thread_exit {
+    std::function< void() >     fn{};
+
+    ~at_thread_exit() {
+        fn();
+    }
+};
+
+// starts a thread that calls signal after its scheduler has been destroyed
+std::thread signal_after_scheduler( std::function< void() > signal) {
+    return std::thread( [signal](){
+        // constructed before the scheduler, therefore destroyed afterwards
+        thread_local at_thread_exit guard;
+        guard.fn = signal;
+        boost::this_fiber::yield();
+    });
+}
+
+void test_signal_after_scheduler() {
+    {
+        boost::fibers::promise< int > p;
+        boost::fibers::future< int > f = p.get_future();
+        std::thread t = signal_after_scheduler( [&p](){ p.set_value( 1); });
+        BOOST_CHECK_EQUAL( 1, f.get() );
+        t.join();
+    }
+    {
+        std::unique_ptr< boost::fibers::promise< int > > p{ new boost::fibers::promise< int >() };
+        boost::fibers::future< int > f = p->get_future();
+        std::thread t = signal_after_scheduler( [&p](){ p.reset(); });
+        BOOST_CHECK_THROW( f.get(), boost::fibers::broken_promise);
+        t.join();
+    }
+    {
+        boost::fibers::buffered_channel< int > chan{ 2 };
+        std::thread t = signal_after_scheduler( [&chan](){
+            chan.try_push( 1);
+            chan.close();
+        });
+        BOOST_CHECK_EQUAL( 1, chan.value_pop() );
+        BOOST_CHECK_THROW( chan.value_pop(), boost::fibers::fiber_error);
+        t.join();
+    }
+    {
+        boost::fibers::mutex mtx;
+        boost::fibers::condition_variable cond;
+        boost::fibers::fiber f( boost::fibers::launch::dispatch, [&mtx,&cond](){
+            std::unique_lock< boost::fibers::mutex > lk( mtx);
+            cond.wait( lk);
+        });
+        std::thread t = signal_after_scheduler( [&cond](){ cond.notify_one(); });
+        f.join();
+        t.join();
+    }
+}
 #endif
 
 boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
@@ -152,6 +254,8 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_end_of_thread_with_detached_fiber) );
     test->add( BOOST_TEST_CASE( & test_replace_algorithm) );
     test->add( BOOST_TEST_CASE( & test_no_busy_waiting) );
+    test->add( BOOST_TEST_CASE( & test_signal_without_scheduler) );
+    test->add( BOOST_TEST_CASE( & test_signal_after_scheduler) );
 #endif
 
     return test;

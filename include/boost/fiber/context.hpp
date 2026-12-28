@@ -318,8 +318,12 @@ public:
     bool wake(const size_t) noexcept;
 
     // first step of wake(): returns false if the epoch is outdated, otherwise the
-    // caller has to schedule *this
+    // caller has to call make_ready()
     bool claim(const size_t) noexcept;
+
+    // second step of wake(): passes *this to its scheduler, can be called by a thread
+    // that has no scheduler
+    void make_ready() noexcept;
 
     waker create_waker() noexcept {
         // this operation makes all previously created wakers to be outdated

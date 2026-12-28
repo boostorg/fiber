@@ -25,7 +25,7 @@ void
 waker::schedule() const noexcept {
     BOOST_ASSERT(ctx_ != nullptr);
 
-    context::active()->schedule(ctx_);
+    ctx_->make_ready();
 }
 
 void

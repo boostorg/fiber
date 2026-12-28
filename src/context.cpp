@@ -343,10 +343,24 @@ bool context::wake(const size_t epoch) noexcept
         return false;
     }
 
-    context::active()->schedule( this);
+    make_ready();
     return true;
 }
 
+void
+context::make_ready() noexcept {
+    // Do not call active(), it creates a scheduler for this thread.
+    context * active_ctx = context_initializer::active_;
+#if ! defined(BOOST_FIBERS_NO_ATOMICS)
+    if ( nullptr == active_ctx) {
+        // This thread does not execute fibers or it terminates and its scheduler has
+        // already been destroyed: *this belongs to another thread.
+        get_scheduler()->schedule_from_remote( this);
+        return;
+    }
+#endif
+    active_ctx->schedule( this);
+}
 
 void
 context::schedule( context * ctx) noexcept {
