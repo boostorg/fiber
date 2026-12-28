@@ -198,15 +198,13 @@ public:
     template< typename Rep, typename Period >
     channel_op_status push_wait_for( value_type const& value,
                                      std::chrono::duration< Rep, Period > const& timeout_duration) {
-        return push_wait_until( value,
-                                std::chrono::steady_clock::now() + timeout_duration);
+        return push_wait_until( value, detail::convert( timeout_duration) );
     }
 
     template< typename Rep, typename Period >
     channel_op_status push_wait_for( value_type && value,
                                      std::chrono::duration< Rep, Period > const& timeout_duration) {
-        return push_wait_until( std::forward< value_type >( value),
-                                std::chrono::steady_clock::now() + timeout_duration);
+        return push_wait_until( std::forward< value_type >( value), detail::convert( timeout_duration) );
     }
 
     template< typename Clock, typename Duration >
@@ -358,8 +356,7 @@ public:
     template< typename Rep, typename Period >
     channel_op_status pop_wait_for( value_type & value,
                                     std::chrono::duration< Rep, Period > const& timeout_duration) {
-        return pop_wait_until( value,
-                               std::chrono::steady_clock::now() + timeout_duration);
+        return pop_wait_until( value, detail::convert( timeout_duration) );
     }
 
     template< typename Clock, typename Duration >

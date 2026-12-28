@@ -71,7 +71,7 @@ public:
 
     template< typename Rep, typename Period >
     BOOST_ATTRIBUTE_NODISCARD bool try_lock_for( std::chrono::duration< Rep, Period > const& timeout_duration) {
-        return try_lock_until_( std::chrono::steady_clock::now() + timeout_duration);
+        return try_lock_until_( detail::convert( timeout_duration) );
     }
 
     void unlock();

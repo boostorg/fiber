@@ -45,7 +45,7 @@ void sleep_until( std::chrono::time_point< Clock, Duration > const& sleep_time_)
 template< typename Rep, typename Period >
 void sleep_for( std::chrono::duration< Rep, Period > const& timeout_duration) {
     fibers::context * active_ctx = fibers::context::active();
-    active_ctx->wait_until( std::chrono::steady_clock::now() + timeout_duration);
+    active_ctx->wait_until( boost::fibers::detail::convert( timeout_duration) );
 }
 
 template< typename PROPS >

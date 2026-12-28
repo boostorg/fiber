@@ -392,6 +392,13 @@ void test_sleep_until() {
     }
 }
 
+// durations with floating-point representation are accepted like in the standard library
+void test_sleep_for_floating_point() {
+    const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+    boost::this_fiber::sleep_for( std::chrono::duration< double >( 0.01) );
+    BOOST_CHECK( std::chrono::milliseconds( 10) <= std::chrono::steady_clock::now() - start);
+}
+
 void do_wait( boost::fibers::barrier* b) {
     b->wait();
 }
@@ -434,6 +441,7 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_yield) );
     test->add( BOOST_TEST_CASE( & test_sleep_for) );
     test->add( BOOST_TEST_CASE( & test_sleep_until) );
+    test->add( BOOST_TEST_CASE( & test_sleep_for_floating_point) );
     test->add( BOOST_TEST_CASE( & test_detach) );
 
     return test;

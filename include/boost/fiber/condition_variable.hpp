@@ -129,15 +129,12 @@ public:
 
     template< typename LockType, typename Rep, typename Period >
     cv_status wait_for( LockType & lt, std::chrono::duration< Rep, Period > const& timeout_duration) {
-        return wait_until( lt,
-                           std::chrono::steady_clock::now() + timeout_duration);
+        return wait_until( lt, detail::convert( timeout_duration) );
     }
 
     template< typename LockType, typename Rep, typename Period, typename Pred >
     bool wait_for( LockType & lt, std::chrono::duration< Rep, Period > const& timeout_duration, Pred pred) {
-        return wait_until( lt,
-                           std::chrono::steady_clock::now() + timeout_duration,
-                           pred);
+        return wait_until( lt, detail::convert( timeout_duration), pred);
     }
 };
 

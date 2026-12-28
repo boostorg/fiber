@@ -521,6 +521,25 @@ void test_future_wait_until_void() {
     f1.wait();
 }
 
+// the deadline must not overflow
+void test_future_wait_limits() {
+    boost::fibers::promise< int > p;
+    boost::fibers::future< int > f = p.get_future();
+    boost::fibers::fiber(
+        boost::fibers::launch::post,
+        [&p](){
+            boost::this_fiber::sleep_for( std::chrono::milliseconds( 10) );
+            p.set_value( 1);
+        }).detach();
+    BOOST_CHECK( boost::fibers::future_status::timeout == f.wait_for( (std::chrono::hours::min)() ) );
+    BOOST_CHECK( boost::fibers::future_status::timeout ==
+                 f.wait_until( (std::chrono::system_clock::time_point::min)() ) );
+    BOOST_CHECK( boost::fibers::future_status::ready == f.wait_for( (std::chrono::hours::max)() ) );
+    BOOST_CHECK( boost::fibers::future_status::ready ==
+                 f.wait_until( (std::chrono::system_clock::time_point::max)() ) );
+    BOOST_CHECK_EQUAL( 1, f.get() );
+}
+
 void test_future_wait_with_fiber_1() {
     boost::fibers::promise< int > p1;
     boost::fibers::fiber( boost::fibers::launch::post, fn1, & p1, 7).detach();
@@ -559,6 +578,7 @@ boost::unit_test_framework::test_suite* init_unit_test_suite(int, char*[]) {
     test->add(BOOST_TEST_CASE(test_future_wait_for));
     test->add(BOOST_TEST_CASE(test_future_wait_for_ref));
     test->add(BOOST_TEST_CASE(test_future_wait_for_void));
+    test->add(BOOST_TEST_CASE(test_future_wait_limits));
     test->add(BOOST_TEST_CASE(test_future_wait_until));
     test->add(BOOST_TEST_CASE(test_future_wait_until_ref));
     test->add(BOOST_TEST_CASE(test_future_wait_until_void));
