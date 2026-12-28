@@ -357,6 +357,10 @@ scheduler::has_ready_fibers() const noexcept {
 
 void
 scheduler::set_algo( algo::algorithm::ptr_t algo) noexcept {
+    if ( algo_ == algo) {
+        // nothing to replace, the loop below would never end
+        return;
+    }
     // move remaining context in current scheduler to new one
     // has_ready_fibers() does not report the dispatcher-context
     for ( context * ctx = algo_->pick_next(); nullptr != ctx; ctx = algo_->pick_next() ) {
