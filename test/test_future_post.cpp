@@ -541,6 +541,22 @@ void test_future_wait_limits() {
     BOOST_CHECK_EQUAL( 1, f.get() );
 }
 
+// a time point with a coarse duration exceeds the range of the clock
+void test_future_wait_until_limits_coarse() {
+    typedef std::chrono::time_point< std::chrono::steady_clock, std::chrono::hours >   time_point;
+    boost::fibers::promise< int > p;
+    boost::fibers::future< int > f = p.get_future();
+    boost::fibers::fiber(
+        boost::fibers::launch::post,
+        [&p](){
+            boost::this_fiber::sleep_for( std::chrono::milliseconds( 10) );
+            p.set_value( 1);
+        }).detach();
+    BOOST_CHECK( boost::fibers::future_status::timeout == f.wait_until( (time_point::min)() ) );
+    BOOST_CHECK( boost::fibers::future_status::ready == f.wait_until( (time_point::max)() ) );
+    BOOST_CHECK_EQUAL( 1, f.get() );
+}
+
 void test_future_wait_with_fiber_1() {
     boost::fibers::promise< int > p1;
     boost::fibers::fiber( boost::fibers::launch::post, fn1, & p1, 7).detach();
@@ -597,6 +613,7 @@ boost::unit_test_framework::test_suite* init_unit_test_suite(int, char*[]) {
     test->add(BOOST_TEST_CASE(test_future_wait_until));
     test->add(BOOST_TEST_CASE(test_future_wait_until_ref));
     test->add(BOOST_TEST_CASE(test_future_wait_until_void));
+    test->add(BOOST_TEST_CASE(test_future_wait_until_limits_coarse));
     test->add(BOOST_TEST_CASE(test_future_wait_with_fiber_1));
     test->add(BOOST_TEST_CASE(test_future_wait_with_fiber_2));
     test->add(BOOST_TEST_CASE(test_future_errc));

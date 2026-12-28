@@ -49,8 +49,16 @@ template< typename Clock, typename Duration >
 std::chrono::steady_clock::time_point convert(
         std::chrono::time_point< Clock, Duration > const& timeout_time) {
     const typename Clock::time_point now = Clock::now();
-    // the difference might overflow if the time has already passed
-    return timeout_time <= now
+    // floating-point, because the difference and even a comparison might overflow: both
+    // convert timeout_time to the period of the clock
+    const double seconds =
+        std::chrono::duration< double >( timeout_time.time_since_epoch() ).count() -
+        std::chrono::duration< double >( now.time_since_epoch() ).count();
+    if ( 3.e9 < seconds) {
+        return (std::chrono::steady_clock::time_point::max)();
+    }
+    // the exact comparison is only required if both are close together
+    return -1. > seconds || timeout_time <= now
         ? std::chrono::steady_clock::now()
         : convert( timeout_time - now);
 }
