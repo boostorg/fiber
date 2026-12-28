@@ -124,6 +124,8 @@ scheduler::~scheduler() {
     BOOST_ASSERT( nullptr != main_ctx_);
     BOOST_ASSERT( nullptr != dispatcher_ctx_.get() );
     BOOST_ASSERT( context::active() == main_ctx_);
+    // the main-context ends like a worker-context, see context::terminate()
+    main_ctx_->release_fss_data_();
     // signal dispatcher-context termination
     shutdown_ = true;
     // resume pending fibers

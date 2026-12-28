@@ -245,8 +245,22 @@ context::resume_on_exit() noexcept {
     return std::move( c_);
 }
 
+void
+context::release_fss_data_() noexcept {
+    BOOST_ASSERT( this == active() );
+    while ( ! fss_data_.empty() ) {
+        // the cleanup function might access and modify the fiber-specific data
+        fss_data_t::value_type data = * fss_data_.begin();
+        data.second.do_cleanup();
+        fss_data_.erase( data.first);
+    }
+}
+
 boost::context::fiber
 context::terminate() noexcept {
+    // release fiber-specific-data: the cleanup functions belong to the execution of the
+    // fiber, they might suspend it and must have returned before join() returns
+    release_fss_data_();
     // protect for concurrent access
     std::unique_lock< detail::spinlock > lk{ splk_ };
     // mark as terminated
@@ -254,11 +268,6 @@ context::terminate() noexcept {
     // notify all waiting fibers
     wait_queue_.notify_all();
     BOOST_ASSERT( wait_queue_.empty() );
-    // release fiber-specific-data
-    for ( fss_data_t::value_type & data : fss_data_) {
-        data.second.do_cleanup();
-    }
-    fss_data_.clear();
     // switch to another context
     return get_scheduler()->terminate( lk, this);
 }
@@ -345,7 +354,7 @@ context::set_fss_data( void const * vp,
         } else {
             fss_data_.erase( i);
         }
-    } else {
+    } else if ( nullptr != data) {
         fss_data_.insert(
             std::make_pair(
                 key,

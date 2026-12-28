@@ -22,6 +22,10 @@ __fsp__ by providing a cleanup routine `func` to the constructor. In this case, 
 object is destroyed by invoking `func(p)`. The cleanup functions are called in an unspecified
 order.
 
+The cleanup functions are executed by the exiting fiber. They are allowed to suspend
+it. [member_link fiber..join] returns after the last cleanup function has returned.
+The main fiber of a thread exits when the thread terminates.
+
 [tip To store non-owning pointers, pass `nullptr` as the cleanup routine, e.g.
 
 `boost::fibers::fiber_specific_ptr<T> non_owning_ptr(nullptr);`

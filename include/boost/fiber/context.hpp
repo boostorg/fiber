@@ -188,6 +188,9 @@ private:
     // destroys the context and releases its memory
     virtual void deallocate_() noexcept = 0;
 
+    // calls the cleanup functions of the fiber-specific data, *this must be active
+    void release_fss_data_() noexcept;
+
 public:
     class id {
     private:

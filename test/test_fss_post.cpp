@@ -7,6 +7,7 @@
 
 #include <iostream>
 #include <mutex>
+#include <thread>
 
 #include <boost/test/unit_test.hpp>
 
@@ -222,6 +223,84 @@ void test_fss_at_the_same_adress() {
     boost::fibers::fiber( boost::fibers::launch::post, fss_at_the_same_adress).join();
 }
 
+int fss_cleanup_calls = 0;
+int fss_cleanup_null_calls = 0;
+
+void fss_count_cleanup(Dummy* d) {
+    if (d) {
+        ++fss_cleanup_calls;
+        delete d;
+    } else {
+        ++fss_cleanup_null_calls;
+    }
+}
+
+// the cleanup function is not called if the fiber did not set a value
+void test_fss_cleanup_not_called_for_unset_pointer() {
+    fss_cleanup_calls = 0;
+    fss_cleanup_null_calls = 0;
+    boost::fibers::fiber_specific_ptr<Dummy> fss(fss_count_cleanup);
+    boost::fibers::fiber( boost::fibers::launch::post, [](){
+        boost::fibers::fiber_specific_ptr<Dummy> local_fss(fss_count_cleanup);
+        BOOST_CHECK(!local_fss.get());
+    }).join();
+    boost::fibers::fiber( boost::fibers::launch::post, [&fss](){
+        BOOST_CHECK(!fss.release());
+    }).join();
+    boost::fibers::fiber( boost::fibers::launch::post, [&fss](){
+        fss.reset(new Dummy);
+        fss.reset(nullptr);
+    }).join();
+    BOOST_CHECK_EQUAL(1, fss_cleanup_calls);
+    BOOST_CHECK_EQUAL(0, fss_cleanup_null_calls);
+}
+
+// the main fiber of a thread exits if the thread terminates
+void test_fss_main_fiber() {
+    fss_cleanup_calls = 0;
+    boost::fibers::fiber_specific_ptr<Dummy> fss(fss_count_cleanup);
+    std::thread([&fss](){ fss.reset(new Dummy); }).join();
+    BOOST_CHECK_EQUAL(1, fss_cleanup_calls);
+}
+
+bool fss_suspending_cleanup_returned = false;
+
+void fss_suspending_cleanup(Dummy* d) {
+    boost::this_fiber::yield();
+    delete d;
+    fss_suspending_cleanup_returned = true;
+}
+
+// join() waits for the cleanup functions, they are allowed to suspend the fiber
+void test_fss_cleanup_before_join_returns() {
+    static boost::fibers::fiber_specific_ptr<Dummy> fss(fss_suspending_cleanup);
+    boost::fibers::fiber f( boost::fibers::launch::post, [](){ fss.reset(new Dummy); });
+    f.join();
+    BOOST_CHECK(fss_suspending_cleanup_returned);
+}
+
+boost::fibers::fiber_specific_ptr<Dummy>* fss_other = nullptr;
+
+void fss_cleanup_sets_other(Dummy* d) {
+    ++fss_cleanup_calls;
+    delete d;
+    fss_other->reset(new Dummy);
+}
+
+// a cleanup function might use other instances of fiber_specific_ptr
+void test_fss_cleanup_sets_other_pointer() {
+    fss_cleanup_calls = 0;
+    boost::fibers::fiber_specific_ptr<Dummy> first(fss_count_cleanup);
+    boost::fibers::fiber_specific_ptr<Dummy> second(fss_cleanup_sets_other);
+    boost::fibers::fiber_specific_ptr<Dummy> third(fss_count_cleanup);
+    // two calls: both orders of the addresses are tested
+    for (boost::fibers::fiber_specific_ptr<Dummy>* other : { &first, &third }) {
+        fss_other = other;
+        boost::fibers::fiber( boost::fibers::launch::post, [&second](){ second.reset(new Dummy); }).join();
+    }
+    BOOST_CHECK_EQUAL(4, fss_cleanup_calls);
+}
+
 boost::unit_test::test_suite* init_unit_test_suite(int, char*[]) {
     boost::unit_test::test_suite* test =
         BOOST_TEST_SUITE("Boost.Fiber: fss test suite");
@@ -232,6 +311,10 @@ boost::unit_test::test_suite* init_unit_test_suite(int, char*[]) {
     test->add(BOOST_TEST_CASE(test_fss_does_no_cleanup_with_null_cleanup_function));
     test->add(BOOST_TEST_CASE(test_fss_does_not_call_cleanup_after_ptr_destroyed));
     test->add(BOOST_TEST_CASE(test_fss_cleanup_not_called_for_null_pointer));
+    test->add(BOOST_TEST_CASE(test_fss_cleanup_not_called_for_unset_pointer));
+    test->add(BOOST_TEST_CASE(test_fss_main_fiber));
+    test->add(BOOST_TEST_CASE(test_fss_cleanup_before_join_returns));
+    test->add(BOOST_TEST_CASE(test_fss_cleanup_sets_other_pointer));
 
     return test;
 }
