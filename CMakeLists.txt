@@ -26,6 +26,7 @@ message(STATUS "Boost.Fiber: NUMA target OS is ${BOOST_FIBER_NUMA_TARGET_OS}")
 add_library(boost_fiber
   src/algo/algorithm.cpp
   src/algo/round_robin.cpp
+  src/algo/shared_work.cpp
   src/barrier.cpp
   src/condition_variable.cpp
   src/context.cpp

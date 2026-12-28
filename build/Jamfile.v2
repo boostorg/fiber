@@ -59,6 +59,7 @@ rule numa ( properties * )
 lib boost_fiber
     : algo/algorithm.cpp
       algo/round_robin.cpp
+      algo/shared_work.cpp
       barrier.cpp
       condition_variable.cpp
       context.cpp
