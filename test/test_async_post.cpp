@@ -115,6 +115,29 @@ void test_async_6() {
     BOOST_CHECK( 3 == x.value);
 }
 
+int fn5( int ( * fn)(), int i) {
+    return fn() + i;
+}
+
+int fn6() {
+    return 3;
+}
+
+// the first argument of the function is callable too, it must not be mistaken for the function
+void test_async_7() {
+    boost::fibers::fixedsize_stack salloc;
+    std::allocator< int > alloc;
+    BOOST_CHECK_EQUAL( 7, boost::fibers::async(
+            boost::fibers::launch::post, fn5, fn6, 4).get() );
+    BOOST_CHECK_EQUAL( 7, boost::fibers::async(
+            boost::fibers::launch::post, std::allocator_arg, salloc, fn5, fn6, 4).get() );
+    BOOST_CHECK_EQUAL( 7, boost::fibers::async(
+            boost::fibers::launch::post, std::allocator_arg, salloc, alloc, fn5, fn6, 4).get() );
+    BOOST_CHECK_EQUAL( 3, boost::fibers::async(
+            boost::fibers::launch::post, std::allocator_arg, salloc,
+            []( int ( * fn)() ){ return fn(); }, fn6).get() );
+}
+
 
 boost::unit_test_framework::test_suite* init_unit_test_suite(int, char*[]) {
     boost::unit_test_framework::test_suite* test =
@@ -126,6 +149,7 @@ boost::unit_test_framework::test_suite* init_unit_test_suite(int, char*[]) {
     test->add(BOOST_TEST_CASE(test_async_4));
     test->add(BOOST_TEST_CASE(test_async_5));
     test->add(BOOST_TEST_CASE(test_async_6));
+    test->add(BOOST_TEST_CASE(test_async_7));
 
     return test;
 }

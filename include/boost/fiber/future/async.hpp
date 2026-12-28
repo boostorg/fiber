@@ -31,6 +31,21 @@ struct result_of<F(Args...)> : std::invoke_result<F, Args...> {};
 using std::result_of;
 #endif
 
+namespace detail {
+
+// Selects the overload of async() with an allocator. Otherwise it would also be selected for
+// a function whose first argument is callable: the function would be used as allocator.
+template< typename T, typename = void >
+struct is_allocator : public std::false_type {
+};
+
+template< typename T >
+struct is_allocator< T, typename std::conditional< true, void, typename T::value_type >::type > :
+    public std::true_type {
+};
+
+}
+
 
 template< typename Fn, typename ... Args >
 future<
@@ -100,7 +115,7 @@ template< typename Policy, typename StackAllocator, typename Allocator, typename
 future<
     typename result_of<
         typename std::enable_if<
-            detail::is_launch_policy< Policy >::value,
+            detail::is_launch_policy< Policy >::value && detail::is_allocator< Allocator >::value,
             typename std::decay< Fn >::type
         >::type( typename std::decay< Args >::type ... )
     >::type
