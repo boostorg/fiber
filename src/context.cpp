@@ -57,6 +57,8 @@ public:
     }
 };
 
+namespace {
+
 // schwarz counter
 struct context_initializer {
     static thread_local context *   active_;
@@ -110,11 +112,13 @@ struct context_initializer {
 thread_local context * context_initializer::active_{ nullptr };
 thread_local std::size_t context_initializer::counter_{ 0 };
 
+} // namespace
+
 bool context::initialize_thread(algo::algorithm::ptr_t algo, stack_allocator_wrapper&& salloc) noexcept
 {
     if (context_initializer::counter_ == 0)
     {
-        // Initilization is not done yet, so do it now with a local variable
+        // Initialization is not done yet, so do it now with a local variable
         // context_initializer which will decrease the counter when leaving this function.
         context_initializer ctx_initializer(algo, std::move(salloc));
 
