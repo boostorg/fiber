@@ -108,7 +108,8 @@ scheduler::sleep2ready_() noexcept {
             i = sleep_queue_.erase( i);
             // reset sleep-tp
             ctx->tp_ = (std::chrono::steady_clock::time_point::max)();
-            ctx->sleep_waker_.wake();
+            // false if the context has already been signaled
+            ctx->timed_out_ = ctx->sleep_waker_.wake();
         } else {
             break; // first context with now < deadline
         }
@@ -295,13 +296,15 @@ scheduler::wait_until( context * ctx,
     BOOST_ASSERT( ! ctx->sleep_is_linked() );
     BOOST_ASSERT( ! ctx->terminated_is_linked() );
     ctx->sleep_waker_ = ctx->create_waker();
+    ctx->timed_out_ = false;
     ctx->tp_ = sleep_tp;
     ctx->sleep_link( sleep_queue_);
     // resume another context
     algo_->pick_next()->resume();
     // context has been resumed
-    // check if deadline has reached
-    return std::chrono::steady_clock::now() < sleep_tp;
+    // the clock does not tell the reason: a context that was signaled in
+    // time might be resumed after the deadline
+    return ! ctx->timed_out_;
 }
 
 bool
@@ -320,13 +323,13 @@ scheduler::wait_until( context * ctx,
     BOOST_ASSERT( ! ctx->terminated_is_linked() );
     // push active context to sleep-queue
     ctx->sleep_waker_ = std::move( w);
+    ctx->timed_out_ = false;
     ctx->tp_ = sleep_tp;
     ctx->sleep_link( sleep_queue_);
     // resume another context
     algo_->pick_next()->resume( lk);
     // context has been resumed
-    // check if deadline has reached
-    return std::chrono::steady_clock::now() < sleep_tp;
+    return ! ctx->timed_out_;
 }
 
 void

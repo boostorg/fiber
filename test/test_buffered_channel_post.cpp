@@ -10,6 +10,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <boost/assert.hpp>
@@ -642,6 +643,57 @@ void test_rangefor_non_trivial_dtor() {
     BOOST_CHECK_EQUAL( (std::size_t)0, counted_type::count);
 }
 
+// A fiber that waits with a timeout is woken in time, but resumed after its deadline. It
+// has to use the wake-up, because no other fiber is woken for this value.
+void test_pop_notified_before_timeout() {
+    boost::fibers::buffered_channel< int > c( 4);
+    boost::fibers::channel_op_status status = boost::fibers::channel_op_status::timeout;
+    bool waiting = false;
+    int value = 0;
+    const std::chrono::steady_clock::time_point deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds( 100);
+    boost::fibers::fiber f(
+        boost::fibers::launch::post,
+        [&c,&status,&waiting,&value,deadline](){
+            waiting = true;
+            status = c.pop_wait_until( value, deadline);
+        });
+    while ( ! waiting) {
+        boost::this_fiber::yield();
+    }
+    BOOST_CHECK( boost::fibers::channel_op_status::success == c.push( 7) );
+    std::this_thread::sleep_until( deadline + std::chrono::milliseconds( 1) );
+    f.join();
+    BOOST_CHECK( boost::fibers::channel_op_status::success == status);
+    BOOST_CHECK_EQUAL( 7, value);
+}
+
+void test_push_notified_before_timeout() {
+    boost::fibers::buffered_channel< int > c( 2);
+    boost::fibers::channel_op_status status = boost::fibers::channel_op_status::timeout;
+    bool waiting = false;
+    int value = 0;
+    BOOST_CHECK( boost::fibers::channel_op_status::success == c.push( 1) );
+    const std::chrono::steady_clock::time_point deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds( 100);
+    boost::fibers::fiber f(
+        boost::fibers::launch::post,
+        [&c,&status,&waiting,deadline](){
+            waiting = true;
+            status = c.push_wait_until( 2, deadline);
+        });
+    while ( ! waiting) {
+        boost::this_fiber::yield();
+    }
+    BOOST_CHECK( boost::fibers::channel_op_status::success == c.pop( value) );
+    BOOST_CHECK_EQUAL( 1, value);
+    std::this_thread::sleep_until( deadline + std::chrono::milliseconds( 1) );
+    f.join();
+    BOOST_CHECK( boost::fibers::channel_op_status::success == status);
+    BOOST_CHECK( boost::fibers::channel_op_status::success == c.try_pop( value) );
+    BOOST_CHECK_EQUAL( 2, value);
+}
+
 boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     boost::unit_test::test_suite * test =
         BOOST_TEST_SUITE("Boost.Fiber: buffered_channel test suite");
@@ -682,6 +734,8 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
      test->add( BOOST_TEST_CASE( & test_moveable) );
      test->add( BOOST_TEST_CASE( & test_rangefor) );
      test->add( BOOST_TEST_CASE( & test_rangefor_non_trivial_dtor) );
+     test->add( BOOST_TEST_CASE( & test_pop_notified_before_timeout) );
+     test->add( BOOST_TEST_CASE( & test_push_notified_before_timeout) );
 
     return test;
 }

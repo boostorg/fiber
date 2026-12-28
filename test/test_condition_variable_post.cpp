@@ -7,12 +7,16 @@
 // This test is based on the tests of Boost.Thread 
 
 #include <chrono>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <new>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 #include <boost/test/unit_test.hpp>
@@ -477,6 +481,72 @@ void test_condition_wait_for_pred() {
     do_test_condition_wait_for_pred();
 }
 
+// The fiber is notified in time, but resumed after its deadline, because another fiber
+// has occupied the thread.
+void test_condition_notified_before_timeout() {
+    boost::fibers::mutex m;
+    boost::fibers::condition_variable cv;
+    boost::fibers::cv_status status = boost::fibers::cv_status::timeout;
+    bool waiting = false;
+    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + ms(100);
+    boost::fibers::fiber f(
+        boost::fibers::launch::post,
+        [&m,&cv,&status,&waiting,deadline](){
+            std::unique_lock< boost::fibers::mutex > lk( m);
+            waiting = true;
+            status = cv.wait_until( lk, deadline);
+        });
+    while ( ! waiting) {
+        boost::this_fiber::yield();
+    }
+    cv.notify_one();
+    std::this_thread::sleep_until( deadline + ms(1) );
+    f.join();
+    BOOST_CHECK( boost::fibers::cv_status::no_timeout == status);
+}
+
+// All waiting fibers have been notified, therefore the condition variable can be destroyed,
+// although wait_until() has not returned yet.
+void test_condition_destroyed_after_notify_all() {
+    typedef boost::fibers::condition_variable   cv_type;
+
+    boost::fibers::mutex m;
+    alignas( cv_type) unsigned char storage[sizeof( cv_type)];
+    cv_type * cv = ::new ( static_cast< void * >( storage) ) cv_type;
+    bool waiting = false;
+    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + ms(100);
+    boost::fibers::fiber f(
+        boost::fibers::launch::post,
+        [&m,cv,&waiting,deadline](){
+            std::unique_lock< boost::fibers::mutex > lk( m);
+            waiting = true;
+            cv->wait_until( lk, deadline);
+            waiting = false;
+        });
+    while ( ! waiting) {
+        boost::this_fiber::yield();
+    }
+    cv->notify_all();
+    cv->~cv_type();
+    std::memset( storage, 0xff, sizeof( storage) );
+    std::this_thread::sleep_until( deadline + ms(1) );
+    for ( int i = 0; i < 10 && waiting; ++i) {
+        boost::this_fiber::yield();
+    }
+    std::size_t modified = 0;
+    for ( unsigned char c : storage) {
+        if ( 0xff != c) {
+            ++modified;
+        }
+    }
+    BOOST_CHECK_EQUAL( std::size_t( 0), modified);
+    BOOST_CHECK( ! waiting);
+    // if the test has failed, the fiber still waits for the lock of the condition variable
+    cv = ::new ( static_cast< void * >( storage) ) cv_type;
+    f.join();
+    cv->~cv_type();
+}
+
 boost::unit_test::test_suite * init_unit_test_suite( int, char* [])
 {
     boost::unit_test::test_suite * test =
@@ -490,6 +560,8 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* [])
     test->add( BOOST_TEST_CASE( & test_condition_wait_until_pred) );
     test->add( BOOST_TEST_CASE( & test_condition_wait_for) );
     test->add( BOOST_TEST_CASE( & test_condition_wait_for_pred) );
+    test->add( BOOST_TEST_CASE( & test_condition_notified_before_timeout) );
+    test->add( BOOST_TEST_CASE( & test_condition_destroyed_after_notify_all) );
 
 	return test;
 }

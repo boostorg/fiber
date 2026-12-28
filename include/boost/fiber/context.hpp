@@ -157,6 +157,8 @@ private:
 #endif
     detail::spinlock                                    splk_{};
     bool                                                terminated_{ false };
+    // the deadline of wait_until() has woken the context, only used by its own thread
+    bool                                                timed_out_{ false };
     wait_queue                                          wait_queue_{};
 public:
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
@@ -295,6 +297,7 @@ public:
 
     void yield() noexcept;
 
+    // return false if the deadline was reached before the context was signaled
     bool wait_until( std::chrono::steady_clock::time_point const&) noexcept;
     bool wait_until( std::chrono::steady_clock::time_point const&,
                      detail::spinlock_lock &,

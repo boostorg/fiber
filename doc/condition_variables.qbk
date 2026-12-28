@@ -214,7 +214,8 @@ A timed wait operation might return because of timeout or not.
 [variablelist
 [[Precondition:] [All fibers waiting on `*this` have been notified by a call to
 `notify_one` or `notify_all` (though the respective calls to `wait`, `wait_for` or
-`wait_until` need not have returned).]]
+`wait_until` need not have returned). Calls to `wait_for` or `wait_until` that
+have reached their timeout must have returned.]]
 [[Effects:] [Destroys the object.]]
 ]
 
