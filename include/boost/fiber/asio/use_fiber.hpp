@@ -72,6 +72,9 @@ struct result<> {
 };
 
 // lives on the stack of the suspended fiber
+//
+// Asynchronous Method Invocation pattern: the result object of the invocation,
+// see async_result<>::initiate()
 template< typename ... Ts >
 class operation_state {
 private:
@@ -154,6 +157,8 @@ struct completion< typename std::enable_if< boost::asio::is_disposition< D >::va
     }
 };
 
+// Proactor pattern: the completion handler. The proactor, usually an
+// io_context, invokes it after the asynchronous operation has completed.
 template< typename ... Args >
 class fiber_handler {
 public:
@@ -161,6 +166,10 @@ public:
     typedef typename completion_type::state_type                        state_type;
 
 private:
+    // Asynchronous Completion Token pattern: the pointer is passed to the
+    // operation and comes back unchanged with its completion. Thereby the
+    // handler finds the waiting fiber without a lookup.
+    // use_fiber is a completion token as defined by Asio, not this pattern.
     state_type  *   state_;
 
 public:
@@ -206,6 +215,11 @@ private:
 public:
     typedef typename state_type::result_type                        return_type;
 
+    // Proactor pattern: the initiator, it starts the asynchronous operation for
+    // the calling fiber.
+    // Asynchronous Method Invocation pattern: the function object initiation
+    // starts the operation without waiting for its end, get() waits for the
+    // result. Only the calling fiber is suspended, not the thread.
     template< typename Initiation, typename ... InitArgs >
     static return_type initiate( Initiation && initiation,
                                  boost::fibers::asio::use_fiber_t,

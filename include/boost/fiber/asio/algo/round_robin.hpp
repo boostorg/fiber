@@ -69,6 +69,13 @@ public:
 
 namespace algo {
 
+// Proactor pattern: the io_context is the proactor and the scheduler provides
+// the thread. poll_() and suspend_until() run the event loop, which invokes
+// the completion handlers.
+//
+// Thread Confinement pattern: only the thread that owns the scheduler drives
+// the io_context. picked_, running_ and scheduler_service::woken are confined
+// to this thread, therefore they need no synchronization.
 class round_robin : public boost::fibers::algo::round_robin {
 private:
     typedef boost::fibers::algo::round_robin            base_type;
@@ -114,6 +121,8 @@ public:
         io_ctx_{ std::move( io_ctx) },
         svc_( boost::asio::use_service< asio::detail::scheduler_service >( * io_ctx_) ),
         work_{ boost::asio::make_work_guard( * io_ctx_) } {
+        // Thread Confinement pattern: reject a second scheduler, it would drive
+        // the io_context in another thread
         if ( svc_.attached.exchange( true, std::memory_order_acquire) ) {
             throw fiber_error{ std::make_error_code( std::errc::device_or_resource_busy),
                                "boost fiber: io_context is already driven by another scheduler" };
@@ -132,7 +141,8 @@ public:
     context * pick_next() noexcept override {
         BOOST_ASSERT_MSG( ! running_ || ! context::active()->is_context( type::dispatcher_context),
                           "completion handler must not suspend");
-        // Only the dispatcher-context executes completion handlers: any other
+        // Thread Confinement pattern, narrowed to one context of the thread:
+        // only the dispatcher-context executes completion handlers. Any other
         // context might hold a spinlock while it looks for its successor.
         if ( budget <= ++picked_ &&
              context::active()->is_context( type::dispatcher_context) ) {
@@ -157,6 +167,9 @@ public:
         svc_.woken = false;
     }
 
+    // Thread Confinement pattern: called by another thread, after it has pushed
+    // a fiber to the remote ready-queue of the scheduler. The posted handler
+    // informs the owning thread, which is the only one that accesses woken.
     void notify() noexcept override {
         if ( ! svc_.wake_pending.exchange( true, std::memory_order_acq_rel) ) {
             asio::detail::scheduler_service * svc = & svc_;
