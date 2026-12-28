@@ -97,9 +97,8 @@ without work takes the next task.
 
 [important Because the TIB (thread information block on Windows) is not fully
 described in the MSDN, it might be possible that not all required TIB-parts are
-swapped. Using WinFiber implementation might be an alternative (see documentation
-about [@http://www.boost.org/doc/libs/1_65_1/libs/context/doc/html/context/cc/implementations__fcontext_t__ucontext_t_and_winfiber.html
-['implementations fcontext_t, ucontext_t and WinFiber of boost.context]]).]
+swapped. Using WinFiber implementation might be an alternative (see [link
+implementation Implementations: fcontext_t, inline-asm, ucontext_t and WinFiber]).]
 
 
 [endsect]

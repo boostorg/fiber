@@ -114,6 +114,11 @@ NUMA-node of their thread reduces remote memory access (latency).
 
 [heading Parameters]
 
+[important `BOOST_FIBERS_NO_ATOMICS`, `BOOST_USE_TSX` and the macros that select a
+spinlock determine the type of the internal locks. __boost_fiber__ and all translation
+units that use it must be compiled with the same macros, otherwise the behaviour is
+undefined.]
+
 [table Parameters that might be defined at compiler's command line
     [
         [Parameter]

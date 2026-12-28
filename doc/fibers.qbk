@@ -123,12 +123,12 @@
 [def __rendezvous__ ['rendezvous]]
 
 [def __allocator_arg_t__ [@http://en.cppreference.com/w/cpp/memory/allocator_arg_t `std::allocator_arg_t`]]
-[def __Allocator__ [@http://en.cppreference.com/w/cpp/concept/Allocator `Allocator`]]
+[def __Allocator__ [@http://en.cppreference.com/w/cpp/named_req/Allocator `Allocator`]]
 [def __allocator__ [@http://en.cppreference.com/w/cpp/memory/allocator `std::allocator< T >`]]
 [def __asio_round_robin__ [dblink class_asio_algo_round_robin..[^asio::algo::round_robin]]]
 [def __barrier__ [class_link barrier]]
-[def __cc__ [@http://www.boost.org/doc/libs/release/libs/context/doc/html/context/cc.html ['call/cc]]]
 [def __condition__ [class_link condition_variable]]
+[def __context_fiber__ [@http://www.boost.org/doc/libs/release/libs/context/doc/html/context/ff.html `boost::context::fiber`]]
 [def __econtext__ ['execution context]]
 [def __fcontext__ `fcontext_t`]
 [def __fiber__ [class_link fiber]]
@@ -220,8 +220,8 @@ The fiber synchronization objects provided by this library will, by default,
 safely synchronize fibers running on different threads. However, this level of
 synchronization can be removed (for performance) by building the library with
 [*`BOOST_FIBERS_NO_ATOMICS`] defined. When the library is built with that macro,
-you must ensure that all the fibers referencing a particular synchronization
-object are running in the same thread.
+the application has to define it too, and you must ensure that all the fibers
+referencing a particular synchronization object are running in the same thread.
 
 [include mutexes.qbk]
 [include condition_variables.qbk]

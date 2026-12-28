@@ -242,8 +242,7 @@ __segmented_stack__ __boost_fiber__ must be built with
 property `segmented-stacks`, e.g. [*toolset=gcc segmented-stacks=on] 
 and applying BOOST_USE_SEGMENTED_STACKS at b2/bjam command line.]
 
-[note Segmented stacks can only be used with callcc() using property
-`context-impl=ucontext`.]
+[note Segmented stacks can only be used with property `context-impl=ucontext`.]
 
         #include <boost/fiber/segmented_stack.hpp>
 

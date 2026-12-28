@@ -365,9 +365,9 @@ value of `other.get_id()` prior to the construction]]
         fiber & operator=( fiber && other) noexcept;
 
 [variablelist
-[[Effects:] [Transfers ownership of the fiber managed by `other` (if any) to
-`*this`.]]
-[[Postconditions:] [`other->get_id() == fiber::id()` and `get_id()` returns the
+[[Effects:] [If `*this` is __joinable__, calls `std::terminate()`. Otherwise transfers
+ownership of the fiber managed by `other` (if any) to `*this`.]]
+[[Postconditions:] [`other.get_id() == fiber::id()` and `get_id()` returns the
 value of `other.get_id()` prior to the assignment.]]
 [[Throws:] [Nothing]]
 ]
