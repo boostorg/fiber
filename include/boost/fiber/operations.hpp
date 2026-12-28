@@ -8,6 +8,7 @@
 
 #include <chrono>
 
+#include <boost/assert.hpp>
 #include <boost/config.hpp> 
 
 #include <boost/fiber/algo/algorithm.hpp>
@@ -17,6 +18,7 @@
 #include <boost/fiber/fiber.hpp>
 #include <boost/fiber/scheduler.hpp>
 #include <boost/fiber/stack_allocator_wrapper.hpp>
+#include <boost/fiber/type.hpp>
 
 #ifdef BOOST_HAS_ABI_HEADERS
 #  include BOOST_ABI_PREFIX
@@ -32,7 +34,10 @@ fibers::fiber::id get_id() noexcept {
 
 inline
 void yield() noexcept {
-    fibers::context::active()->yield();
+    fibers::context * active_ctx = fibers::context::active();
+    BOOST_ASSERT_MSG( ! active_ctx->is_context( fibers::type::dispatcher_context),
+                      "completion handler must not yield");
+    active_ctx->yield();
 }
 
 template< typename Clock, typename Duration >

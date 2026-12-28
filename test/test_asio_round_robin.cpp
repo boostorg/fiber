@@ -7,6 +7,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -391,6 +393,157 @@ void test_fairness() {
     BOOST_CHECK_LT( std::size_t( 100), handlers);
 }
 
+// Completion handlers are executed by the dispatcher-context, which must not be suspended.
+// They can use operations that do not wait for another fiber, even if another thread uses
+// the same object at this moment.
+void test_handler_channel() {
+    static const int count = 100000;
+    boost::fibers::buffered_channel< int > chan{ 64 };
+    std::int64_t sum = 0;
+    std::thread consumer([&chan,&sum](){
+        int i = 0;
+        while ( boost::fibers::channel_op_status::success == chan.pop( i) ) {
+            sum += i;
+        }
+    });
+    run([&chan]( asio::io_context & io_ctx){
+        int i = 0;
+        boost::fibers::promise< void > finished;
+        std::function< void() > handler = [&](){
+            while ( i < count && boost::fibers::channel_op_status::success == chan.try_push( i) ) {
+                ++i;
+            }
+            if ( i < count) {
+                asio::post( io_ctx, handler);
+            } else {
+                chan.close();
+                finished.set_value();
+            }
+        };
+        asio::post( io_ctx, handler);
+        finished.get_future().wait();
+    });
+    consumer.join();
+    BOOST_CHECK_EQUAL( std::int64_t{ count } * ( count - 1) / 2, sum);
+}
+
+void test_handler_promise() {
+    static const int count = 100000;
+    std::vector< boost::fibers::promise< int > > promises( count);
+    std::vector< boost::fibers::future< int > > futures;
+    for ( boost::fibers::promise< int > & p : promises) {
+        futures.push_back( p.get_future() );
+    }
+    std::int64_t sum = 0;
+    std::thread consumer([&futures,&sum](){
+        for ( boost::fibers::future< int > & f : futures) {
+            sum += f.get();
+        }
+    });
+    run([&promises]( asio::io_context & io_ctx){
+        int i = 0;
+        boost::fibers::promise< void > finished;
+        std::function< void() > handler = [&](){
+            promises[i].set_value( i);
+            if ( ++i < count) {
+                asio::post( io_ctx, handler);
+            } else {
+                finished.set_value();
+            }
+        };
+        asio::post( io_ctx, handler);
+        finished.get_future().wait();
+    });
+    consumer.join();
+    BOOST_CHECK_EQUAL( std::int64_t{ count } * ( count - 1) / 2, sum);
+}
+
+// the thread that copies the value owns the lock of the channel for 50 ms
+struct slow_copy {
+    std::atomic< bool > *   copying{ nullptr };
+
+    slow_copy() = default;
+
+    explicit slow_copy( std::atomic< bool > & copying_) :
+        copying{ & copying_ } {
+    }
+
+    slow_copy( slow_copy const& other) :
+        copying{ other.copying } {
+        if ( nullptr != copying) {
+            * copying = true;
+            std::this_thread::sleep_for( ms( 50) );
+        }
+    }
+
+    slow_copy & operator=( slow_copy const&) = default;
+};
+
+template< typename Fn >
+void check_locked_channel( Fn fn) {
+    std::atomic< bool > copying{ false };
+    boost::fibers::buffered_channel< slow_copy > chan{ 4 };
+    std::thread producer([&chan,&copying](){
+        const slow_copy value{ copying };
+        chan.push( value);
+    });
+    run([&chan,&copying,&fn]( asio::io_context & io_ctx){
+        boost::fibers::detail::one_shot_event ev;
+        asio::post( io_ctx, [&](){
+            while ( ! copying) {
+                std::this_thread::yield();
+            }
+            fn( chan);
+            ev.signal();
+        });
+        ev.wait();
+    });
+    producer.join();
+}
+
+void test_handler_locked_channel() {
+    typedef boost::fibers::buffered_channel< slow_copy >    channel_type;
+    boost::fibers::channel_op_status pushed = boost::fibers::channel_op_status::timeout;
+    check_locked_channel([&pushed]( channel_type & chan){ pushed = chan.try_push( slow_copy{}); });
+    BOOST_CHECK( boost::fibers::channel_op_status::success == pushed);
+    boost::fibers::channel_op_status popped = boost::fibers::channel_op_status::timeout;
+    check_locked_channel([&popped]( channel_type & chan){
+        slow_copy value;
+        popped = chan.try_pop( value);
+    });
+    BOOST_CHECK( boost::fibers::channel_op_status::success == popped);
+    bool closed = false;
+    check_locked_channel([&closed]( channel_type & chan){
+        chan.close();
+        closed = chan.is_closed();
+    });
+    BOOST_CHECK( closed);
+}
+
+template< typename Mutex >
+void check_try_lock() {
+    bool locked = true;
+    run([&locked]( asio::io_context & io_ctx){
+        Mutex mtx;
+        mtx.lock();
+        boost::fibers::detail::one_shot_event ev;
+        asio::post( io_ctx, [&](){
+            locked = mtx.try_lock();
+            ev.signal();
+        });
+        ev.wait();
+        mtx.unlock();
+    });
+    BOOST_CHECK( ! locked);
+}
+
+void test_handler_try_lock() {
+    check_try_lock< boost::fibers::mutex >();
+    check_try_lock< boost::fibers::timed_mutex >();
+    check_try_lock< boost::fibers::recursive_mutex >();
+    check_try_lock< boost::fibers::recursive_timed_mutex >();
+}
+
 boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     boost::unit_test::test_suite * test =
         BOOST_TEST_SUITE("Boost.Fiber: asio round_robin test suite");
@@ -412,6 +565,10 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_wakeup_during_poll) );
     test->add( BOOST_TEST_CASE( & test_busy) );
     test->add( BOOST_TEST_CASE( & test_fairness) );
+    test->add( BOOST_TEST_CASE( & test_handler_channel) );
+    test->add( BOOST_TEST_CASE( & test_handler_promise) );
+    test->add( BOOST_TEST_CASE( & test_handler_locked_channel) );
+    test->add( BOOST_TEST_CASE( & test_handler_try_lock) );
 
     return test;
 }

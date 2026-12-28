@@ -14,6 +14,7 @@
 
 #include <boost/config.hpp>
 
+#include <boost/fiber/fiber.hpp>
 #include <boost/fiber/future/future.hpp>
 #include <boost/fiber/future/packaged_task.hpp>
 #include <boost/fiber/policy.hpp>

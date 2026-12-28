@@ -336,12 +336,16 @@ scheduler::wait_until( context * ctx,
 
 void
 scheduler::suspend() noexcept {
+    BOOST_ASSERT_MSG( ! context::active()->is_context( type::dispatcher_context),
+                      "dispatcher-context must not be suspended");
     // resume another context
     algo_->pick_next()->resume();
 }
 
 void
 scheduler::suspend( detail::spinlock_lock & lk) noexcept {
+    BOOST_ASSERT_MSG( ! context::active()->is_context( type::dispatcher_context),
+                      "dispatcher-context must not be suspended");
     // resume another context
     algo_->pick_next()->resume( lk);
 }

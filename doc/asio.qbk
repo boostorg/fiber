@@ -264,6 +264,13 @@ apply:
   operation nor call `this_fiber::yield()` nor wait for a synchronization
   object. If assertions are enabled, such a handler aborts the program with a
   message.
+* Operations that do not wait are allowed, even if another thread uses the same
+  object at this moment: storing the result of a __promise__ or a
+  __packaged_task__; `try_push()`, `try_pop()` and `close()` of a channel;
+  `notify_one()` and `notify_all()` of a condition variable; `try_lock()` and
+  `unlock()` of a mutex. There is one exception: a completion handler must not
+  use a [template_link buffered_channel] if copying or moving a value suspends
+  the fiber.
 * An exception that leaves a completion handler terminates the program.
 * A completion handler uses the stack of the dispatcher fiber. The stack
   allocator passed to [function_link initialize_thread] determines the size of

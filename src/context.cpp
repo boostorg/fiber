@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <mutex>
 #include <new>
+#include <thread>
 
 #include "boost/fiber/exceptions.hpp"
 #include "boost/fiber/scheduler.hpp"
@@ -236,8 +237,16 @@ context::join() {
 
 void
 context::yield() noexcept {
+    context * active_ctx = context::active();
+    if ( BOOST_UNLIKELY( active_ctx->is_context( type::dispatcher_context) ) ) {
+        // The dispatcher-context must not be suspended. It executes the completion handlers
+        // of an event-loop. If such a handler waits for a lock, then another thread owns the
+        // lock for a short time.
+        std::this_thread::yield();
+        return;
+    }
     // yield active context
-    get_scheduler()->yield( context::active() );
+    get_scheduler()->yield( active_ctx);
 }
 
 boost::context::fiber

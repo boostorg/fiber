@@ -56,7 +56,8 @@ lock by calling __unlock__.
 [variablelist
 [[Precondition:] [The calling fiber doesn't own the mutex.]]
 [[Effects:] [Attempt to obtain ownership for the current fiber without
-blocking.]]
+waiting for the owner. If the attempt fails, other ready fibers of this thread
+are executed before the function returns, as if by __yield__.]]
 [[Returns:] [`true` if ownership was obtained for the current fiber, `false`
 otherwise.]]
 [[Throws:] [`lock_error`]]
@@ -128,7 +129,8 @@ __unlock__ shall be permitted.
 [variablelist
 [[Precondition:] [The calling fiber doesn't own the mutex.]]
 [[Effects:] [Attempt to obtain ownership for the current fiber without
-blocking.]]
+waiting for the owner. If the attempt fails, other ready fibers of this thread
+are executed before the function returns, as if by __yield__.]]
 [[Returns:] [`true` if ownership was obtained for the current fiber, `false`
 otherwise.]]
 [[Throws:] [`lock_error`]]
@@ -229,7 +231,8 @@ acquired by another fiber.
 
 [variablelist
 [[Effects:] [Attempt to obtain ownership for the current fiber without
-blocking.]]
+waiting for the owner. If the attempt fails, other ready fibers of this thread
+are executed before the function returns, as if by __yield__.]]
 [[Returns:] [`true` if ownership was obtained for the current fiber, `false`
 otherwise.]]
 [[Throws:] [Nothing.]]
@@ -300,7 +303,8 @@ fiber.
 
 [variablelist
 [[Effects:] [Attempt to obtain ownership for the current fiber without
-blocking.]]
+waiting for the owner. If the attempt fails, other ready fibers of this thread
+are executed before the function returns, as if by __yield__.]]
 [[Returns:] [`true` if ownership was obtained for the current fiber, `false`
 otherwise.]]
 [[Throws:] [Nothing.]]

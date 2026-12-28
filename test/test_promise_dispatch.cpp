@@ -4,6 +4,7 @@
 //  accompanying file LICENSE_1_0.txt or copy at
 //  http://www.boost.org/LICENSE_1_0.txt)
 
+#include <chrono>
 #include <utility>
 #include <memory>
 #include <stdexcept>
@@ -83,6 +84,33 @@ A fn10() {
 }
 
 // promise
+
+struct copy_error : public std::runtime_error {
+    copy_error() :
+        std::runtime_error("copy_error") {
+    }
+};
+
+// the copy-operation suspends the fiber and might fail
+struct C {
+    int     value;
+    bool    fail{ false };
+
+    explicit C( int value_) :
+        value{ value_ } {
+    }
+
+    C( C const& other) :
+        value{ other.value } {
+        boost::this_fiber::yield();
+        if ( other.fail) {
+            throw copy_error{};
+        }
+    }
+
+    C & operator=( C const&) = default;
+};
+
 void test_promise_create() {
     // use std::allocator<> as default
     boost::fibers::promise< int > p1;
@@ -417,6 +445,46 @@ void test_promise_set_exception_void() {
     BOOST_CHECK( thrown);
 }
 
+void test_promise_set_value_suspends() {
+    boost::fibers::promise< C > p;
+    boost::fibers::future< C > f = p.get_future();
+    bool satisfied = false;
+    boost::fibers::fiber f1(
+        boost::fibers::launch::dispatch,
+        [&p](){
+            const C c{ 3 };
+            p.set_value( c);
+        });
+    // the first fiber still copies its value
+    boost::fibers::fiber f2(
+        boost::fibers::launch::dispatch,
+        [&p,&satisfied](){
+            const C c{ 5 };
+            try {
+                p.set_value( c);
+            } catch ( boost::fibers::promise_already_satisfied const&) {
+                satisfied = true;
+            }
+        });
+    BOOST_CHECK_EQUAL( 3, f.get().value);
+    f1.join();
+    f2.join();
+    BOOST_CHECK( satisfied);
+}
+
+void test_promise_set_value_throws() {
+    boost::fibers::promise< C > p;
+    boost::fibers::future< C > f = p.get_future();
+    C c{ 3 };
+    c.fail = true;
+    BOOST_CHECK_THROW( p.set_value( c), copy_error);
+    BOOST_CHECK( boost::fibers::future_status::timeout == f.wait_for( std::chrono::milliseconds( 1) ) );
+    // the promise is not satisfied
+    c.fail = false;
+    p.set_value( c);
+    BOOST_CHECK_EQUAL( 3, f.get().value);
+}
+
 boost::unit_test_framework::test_suite* init_unit_test_suite(int, char*[]) {
     boost::unit_test_framework::test_suite* test =
         BOOST_TEST_SUITE("Boost.Fiber: promise test suite");
@@ -440,6 +508,8 @@ boost::unit_test_framework::test_suite* init_unit_test_suite(int, char*[]) {
     test->add(BOOST_TEST_CASE(test_promise_set_exception));
     test->add(BOOST_TEST_CASE(test_promise_set_exception_ref));
     test->add(BOOST_TEST_CASE(test_promise_set_exception_void));
+    test->add(BOOST_TEST_CASE(test_promise_set_value_suspends));
+    test->add(BOOST_TEST_CASE(test_promise_set_value_throws));
 
     return test;
 }
