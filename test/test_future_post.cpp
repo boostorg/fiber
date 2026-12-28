@@ -9,6 +9,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 
 #include <boost/test/unit_test.hpp>
@@ -555,6 +556,20 @@ void test_future_wait_with_fiber_2() {
 }
 
 
+// future_errc can be converted to std::error_code and compared with it
+void test_future_errc() {
+    std::error_code ec = boost::fibers::future_errc::no_state;
+    BOOST_CHECK( boost::fibers::future_category() == ec.category() );
+    BOOST_CHECK( ec == std::make_error_code( boost::fibers::future_errc::no_state) );
+    try {
+        boost::fibers::future< int >{}.get();
+        BOOST_ERROR( "future_uninitialized expected");
+    } catch ( boost::fibers::future_error const& ex) {
+        BOOST_CHECK( boost::fibers::future_errc::no_state == ex.code() );
+        BOOST_CHECK( ex.code() != boost::fibers::future_errc::broken_promise);
+    }
+}
+
 boost::unit_test_framework::test_suite* init_unit_test_suite(int, char*[]) {
     boost::unit_test_framework::test_suite* test =
         BOOST_TEST_SUITE("Boost.Fiber: future test suite");
@@ -584,6 +599,7 @@ boost::unit_test_framework::test_suite* init_unit_test_suite(int, char*[]) {
     test->add(BOOST_TEST_CASE(test_future_wait_until_void));
     test->add(BOOST_TEST_CASE(test_future_wait_with_fiber_1));
     test->add(BOOST_TEST_CASE(test_future_wait_with_fiber_2));
+    test->add(BOOST_TEST_CASE(test_future_errc));
 
     return test;
 }

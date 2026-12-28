@@ -67,6 +67,18 @@ enum class future_errc {
 BOOST_FIBERS_DECL
 std::error_category const& future_category() noexcept;
 
+// std::error_code and std::error_condition find these functions by argument-dependent
+// lookup, therefore they must belong to the namespace of future_errc
+inline
+std::error_code make_error_code( future_errc e) noexcept {
+    return std::error_code{ static_cast< int >( e), future_category() };
+}
+
+inline
+std::error_condition make_error_condition( future_errc e) noexcept {
+    return std::error_condition{ static_cast< int >( e), future_category() };
+}
+
 }}
 
 namespace std {
@@ -75,15 +87,9 @@ template<>
 struct is_error_code_enum< boost::fibers::future_errc > : public true_type {
 };
 
-inline
-std::error_code make_error_code( boost::fibers::future_errc e) noexcept {
-    return std::error_code{ static_cast< int >( e), boost::fibers::future_category() };
-}
-
-inline
-std::error_condition make_error_condition( boost::fibers::future_errc e) noexcept {
-    return std::error_condition{ static_cast< int >( e), boost::fibers::future_category() };
-}
+// former versions have defined both functions in this namespace
+using boost::fibers::make_error_code;
+using boost::fibers::make_error_condition;
 
 }
 
@@ -100,42 +106,42 @@ public:
 class future_uninitialized : public future_error {
 public:
     future_uninitialized() :
-        future_error{ std::make_error_code( future_errc::no_state) } {
+        future_error{ make_error_code( future_errc::no_state) } {
     }
 };
 
 class future_already_retrieved : public future_error {
 public:
     future_already_retrieved() :
-        future_error{ std::make_error_code( future_errc::future_already_retrieved) } {
+        future_error{ make_error_code( future_errc::future_already_retrieved) } {
     }
 };
 
 class broken_promise : public future_error {
 public:
     broken_promise() :
-        future_error{ std::make_error_code( future_errc::broken_promise) } {
+        future_error{ make_error_code( future_errc::broken_promise) } {
     }
 };
 
 class promise_already_satisfied : public future_error {
 public:
     promise_already_satisfied() :
-        future_error{ std::make_error_code( future_errc::promise_already_satisfied) } {
+        future_error{ make_error_code( future_errc::promise_already_satisfied) } {
     }
 };
 
 class promise_uninitialized : public future_error {
 public:
     promise_uninitialized() :
-        future_error{ std::make_error_code( future_errc::no_state) } {
+        future_error{ make_error_code( future_errc::no_state) } {
     }
 };
 
 class packaged_task_uninitialized : public future_error {
 public:
     packaged_task_uninitialized() :
-        future_error{ std::make_error_code( future_errc::no_state) } {
+        future_error{ make_error_code( future_errc::no_state) } {
     }
 };
 
