@@ -84,12 +84,32 @@ The scheduler maintains these rules:
   picks as the number of ready shared fibers when they were selected, so
   sleeping fibers, fibers notified by another thread and the main fiber are not
   starved.
-* A thread that returns from its main function or replaces the algorithm leaves
-  the shared queue to the other member threads; it does not wait for the queue
-  to become empty. The last member drains the remaining shared fibers before it
-  terminates.
+* A fiber that waits without a deadline does not belong to a thread. The thread
+  that notifies the fiber pushes it into the shared queue, even if this thread is
+  not a member. The fiber is resumed although the thread that has suspended it
+  might be busy.
+* A fiber that sleeps or waits with a deadline (`sleep_for()`, `wait_for()`,
+  `try_lock_until()` ...) belongs to the thread that has suspended it, till it is
+  ready: this thread has to wake it at the deadline.
+* A thread that returns from its main function leaves the shared fibers to the
+  other member threads, whether they are ready or wait. It only waits for its own
+  fibers that have a deadline.
+* The last member executes all remaining shared fibers before it terminates, also
+  those that still wait and those that were launched by other threads. If another
+  thread installs the algorithm in the meantime, then this thread takes over.
+* A detached fiber must not wait for the end of a member thread, for instance for a
+  value that is stored after `std::thread::join()`. If this thread is the last
+  member, then it waits for the fiber and the fiber waits for the thread. This does
+  not happen if the main fiber of another member waits until the fiber has finished,
+  either with __join__ or for a result of the detached fiber: then this thread
+  remains a member and executes the fiber. It is not sufficient if a worker fiber
+  waits, because worker fibers do not keep a thread in the pool.
+* A thread that replaces the algorithm takes its main fiber and its fibers with a
+  deadline along. The last member takes all shared fibers along.
 * A thread that blocks outside the scheduler (for example in `std::mutex::lock`
-  or in a sleep) cannot run the fibers it owns.
+  or in `std::thread::join`) resumes neither its main fiber nor its fibers that
+  have a deadline. It is still a member: another thread that terminates leaves the
+  shared fibers to it.
 
 [heading Example of work sharing]
 
@@ -125,16 +145,20 @@ fiber from the scheduler of this thread and pushes it into the shared queue.
 
 [awakened_ws]
 
+A fiber that waits without a deadline is detached as soon as it is suspended (see
+[member_link shared_work..suspended_]). The thread that notifies it pushes it into
+the shared queue without a call of __algo_awakened__.
+
 When __algo_pick_next__ is called inside a thread, a shared fiber is dequeued,
 attached to this thread's scheduler and resumed in this thread.
 
 [pick_next_ws]
 
 The fiber scheduler `shared_work` is like `round_robin`, except that it
-shares a common ready queue among all participating threads. The ready queue
-and the member count live in a process-wide pool. A thread that returns from
-its main function leaves the pool; the last member drains the ready fibers that
-remain.
+shares a common ready queue among all participating threads. The ready queue,
+the waiting fibers and the member count live in a process-wide pool. A thread
+that returns from its main function leaves the pool; the last member executes the
+fibers that remain.
 
 [heading Exception state]
 

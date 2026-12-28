@@ -58,6 +58,11 @@ migration Fibers and Threads]). A migrating scheduler must:
 * ensure that a suspended member thread is woken when work arrives, via
   `notify()` or a shared condition variable.
 
+A fiber that waits belongs to the thread that has suspended it, unless the
+migrating scheduler moves it to a [class_link fiber_pool] in [member_link
+algorithm..suspended_]. If the fiber remains in its thread, then it is not resumed
+while this thread is busy, and a terminating thread has to wait for it.
+
 
 [class_heading algorithm]
 
@@ -85,7 +90,11 @@ fiber scheduler must implement.
 
             virtual void attach_thread_() noexcept;
 
-            virtual void detach_thread_() noexcept;
+            virtual void detach_thread_( bool terminates) noexcept;
+
+            virtual bool finished_() noexcept;
+
+            virtual void suspended_( context *) noexcept;
         };
 
         }}}
@@ -186,17 +195,96 @@ algorithm. The default implementation does nothing.]]
 
 [member_heading algorithm..detach_thread_]
 
-        virtual void detach_thread_() noexcept;
+        virtual void detach_thread_( bool terminates) noexcept;
 
 [variablelist
-[[Effects:] [Called by the scheduler before a thread terminates or replaces
-this algorithm. From now on `pick_next()` and `has_ready_fibers()` only have to
-deal with the fibers that no other thread resumes. The default implementation
-does nothing.]]
+[[Effects:] [Called by the scheduler before a thread terminates (`terminates` is
+`true`) or replaces this algorithm (`terminates` is `false`). From now on
+`pick_next()` and `has_ready_fibers()` only have to deal with the fibers that no
+other thread resumes. The default implementation does nothing.]]
 [[Throws:] [Nothing.]]
-[[Note:] [__shared_work__ uses this method to count the member threads. The
-method must be idempotent, because a scheduler can call it again in its
-destructor.]]
+[[Note:] [__shared_work__ uses this method to count the member threads. A fiber
+of a terminating thread might replace the algorithm: then the method is called a
+second time, with `false`.]]
+[[Note:] [If the algorithm is replaced, then the scheduler calls `pick_next()`
+until it returns `nullptr`, and passes the fibers to the new algorithm. Waiting
+fibers that no other thread would resume have to be attached to this thread with
+__context_attach__.]]
+]
+
+[member_heading algorithm..finished_]
+
+        virtual bool finished_() noexcept;
+
+[variablelist
+[[Effects:] [Called by the scheduler of a terminating thread after
+[member_link algorithm..detach_thread_], if no fiber belongs to the thread.]]
+[[Returns:] [`true` if the thread can terminate. If it returns `false`, then the
+thread continues to execute fibers, and the method is called again. The default
+implementation returns `! has_ready_fibers()`.]]
+[[Note:] [The method might be called again after it has returned `true`, because a
+cleanup function of a __fsp__ might have launched a fiber.]]
+[[Throws:] [Nothing.]]
+[[Note:] [__shared_work__ returns `false` as long as the last member has to
+execute shared fibers.]]
+]
+
+[member_heading algorithm..suspended_]
+
+        virtual void suspended_( context * ctx) noexcept;
+
+[variablelist
+[[Effects:] [Called by the scheduler after the fiber `ctx` was suspended because
+it waits, for instance for a __mutex__ or a __future__. The fiber cannot be
+notified before this method returns. The default implementation does nothing: the
+fiber belongs to this thread till it is ready.]]
+[[Throws:] [Nothing.]]
+[[Note:] [An algorithm that shares fibers with other threads can move the fiber
+to a [class_link fiber_pool] with __context_detach__, unless
+`ctx->is_context( type::pinned_context)` or `ctx->sleep_is_linked()` return
+`true`. The latter waits with a deadline, at which the scheduler of this thread
+has to wake it.]]
+[[Note:] [The method is not called if a fiber yields or sleeps. It is executed
+while a spinlock is locked, therefore it must be short and must not call functions
+that suspend a fiber.]]
+]
+
+[class_heading fiber_pool]
+
+`fiber_pool` is the abstract base class of a collection of waiting fibers that do
+not belong to a thread.
+
+        #include <boost/fiber/algo/algorithm.hpp>
+
+        namespace boost {
+        namespace fibers {
+        namespace algo {
+
+        struct fiber_pool {
+            virtual ~fiber_pool();
+
+            virtual bool make_ready( context *) noexcept = 0;
+        };
+
+        }}}
+
+[note The object must exist as long as it contains a fiber, even if the threads
+that have added fibers have already terminated.]
+
+[member_heading fiber_pool..make_ready]
+
+        virtual bool make_ready( context * ctx) noexcept = 0;
+
+[variablelist
+[[Effects:] [Makes the fiber `ctx` ready that was moved to the pool with
+__context_detach__. The method is called once, by the thread that notifies the
+fiber. This might be any thread, also one that does not execute fibers.]]
+[[Returns:] [`true` if a thread of the pool will resume the fiber. `false` if the
+fiber was attached to a scheduler in the meantime: then the calling thread passes
+it to this scheduler.]]
+[[Throws:] [Nothing.]]
+[[Note:] [As soon as another thread is able to resume the fiber, `ctx` must not be
+accessed any more.]]
 ]
 
 [class_heading round_robin]
@@ -285,6 +373,7 @@ wakes `suspend_until()` via
 This class implements __algo__. The ready worker fibers of all threads that
 installed `shared_work` are stored in one shared queue. A ready worker fiber is
 resumed by the thread that takes it from the queue: it migrates between threads.
+A worker fiber that waits without a deadline does not belong to a thread either.
 The main fiber and the dispatcher fiber of a thread are pinned and never enter
 the shared queue. See [link migration Fibers and Threads] for the restrictions
 that migrating fibers have to obey.
@@ -311,7 +400,11 @@ that migrating fibers have to obey.
 
             virtual void attach_thread_() noexcept;
 
-            virtual void detach_thread_() noexcept;
+            virtual void detach_thread_( bool terminates) noexcept;
+
+            virtual bool finished_() noexcept;
+
+            virtual void suspended_( context *) noexcept;
         };
 
         }}}
@@ -340,6 +433,9 @@ thread), it is added to the thread's own pinned queue. Otherwise `f` is detached
 with __context_detach__ and pushed into the shared ready queue of all member
 threads; a suspended member is woken.]]
 [[Throws:] [Nothing.]]
+[[Note:] [This method is not called for a fiber that has waited without a
+deadline: the thread that notifies the fiber pushes it into the shared queue, see
+[member_link shared_work..suspended_].]]
 ]
 
 [member_heading shared_work..pick_next]
@@ -352,8 +448,8 @@ and no shared fiber it may take.]]
 [[Throws:] [Nothing.]]
 [[Note:] [A shared fiber is taken from the front of the shared queue only if
 the queue is not empty, this thread may take shared fibers (it is a member, or
-no member remains, so the last thread leaving drains the queue) and either this
-thread has a shared turn left or it has no pinned context ready. A fiber taken
+it is the last one that has left) and either this thread has a shared turn left
+or it has no pinned context ready. A fiber taken
 from the shared queue is attached to this thread with
 `context::active()->attach(ctx)` before it is returned. When a pinned context
 is picked, the shared turn count is reloaded from the current queue size and,
@@ -380,9 +476,6 @@ for this thread, or if this thread can take a fiber from the shared queue.]]
 the thread while no fiber can be taken and `notify()` was not called, until
 `abs_time` expires or a member is woken through the shared queue.]]
 [[Throws:] [Nothing.]]
-[[Note:] [A member that leaves the algorithm does not wait for the shared queue
-to become empty. The last member drains the remaining shared fibers before it
-terminates.]]
 ]
 
 [member_heading shared_work..notify]
@@ -401,17 +494,42 @@ shared_work..suspend_until] to return.]]
 
 [variablelist
 [[Effects:] [Marks this thread as a member that takes fibers from the shared
-queue. Idempotent.]]
+queue. If all other members have left, then this thread takes over the remaining
+shared fibers. Idempotent.]]
 [[Throws:] [Nothing.]]
 ]
 
 [member_heading shared_work..detach_thread_]
 
-        virtual void detach_thread_() noexcept;
+        virtual void detach_thread_( bool terminates) noexcept;
 
 [variablelist
 [[Effects:] [Marks this thread as no longer taking fibers from the shared
-queue. It leaves the shared fibers to the other member threads. Idempotent.]]
+queue. It leaves the shared fibers to the other member threads. If no member is
+left and `terminates` is `true`, then this thread has to execute the shared fibers
+before it terminates. If `terminates` is `false`, then the thread takes them along
+to its new algorithm. Idempotent.]]
+[[Throws:] [Nothing.]]
+]
+
+[member_heading shared_work..finished_]
+
+        virtual bool finished_() noexcept;
+
+[variablelist
+[[Returns:] [`false` if this thread is the last member that has left and there
+are still shared fibers, ready or waiting. Otherwise `true`.]]
+[[Throws:] [Nothing.]]
+]
+
+[member_heading shared_work..suspended_]
+
+        virtual void suspended_( context * f) noexcept;
+
+[variablelist
+[[Effects:] [Detaches `f` from this thread, unless it is a pinned context or waits
+with a deadline. The thread that notifies `f` pushes it into the shared queue and
+wakes a suspended member.]]
 [[Throws:] [Nothing.]]
 ]
 
@@ -844,12 +962,25 @@ that owns `*this`, before it makes `*this` available to other threads. A pinned
 context cannot be detached.]]
 ]
 
+        void detach( algo::fiber_pool * pool) noexcept;
+
+[variablelist
+[[Preconditions:] [`pool` is not `nullptr`, and `*this` does not wait with a
+deadline.]]
+[[Effects:] [Removes `*this`, a waiting worker-context, from the scheduler that
+owns it. The thread that notifies `*this` calls [member_link
+fiber_pool..make_ready] of `pool`.]]
+[[Throws:] [Nothing.]]
+[[Note:] [A migrating algorithm calls this function in [member_link
+algorithm..suspended_], before it adds `*this` to `pool`.]]
+]
+
 [member_heading context..attach]
 
         void attach( context * ctx) noexcept;
 
 [variablelist
-[[Effects:] [Attaches the ready worker-context `ctx` to the scheduler of the
+[[Effects:] [Attaches the detached worker-context `ctx` to the scheduler of the
 current thread: `ctx` enters the worker-queue, gets this scheduler as owner and
 its properties are rebound to this scheduler's algorithm.]]
 [[Throws:] [Nothing.]]
