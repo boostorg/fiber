@@ -354,8 +354,9 @@ scheduler::has_ready_fibers() const noexcept {
 void
 scheduler::set_algo( algo::algorithm::ptr_t algo) noexcept {
     // move remaining context in current scheduler to new one
-    while ( algo_->has_ready_fibers() ) {
-        algo->awakened( algo_->pick_next() );
+    // has_ready_fibers() does not report the dispatcher-context
+    for ( context * ctx = algo_->pick_next(); nullptr != ctx; ctx = algo_->pick_next() ) {
+        algo->awakened( ctx);
     }
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
     detail::spinlock_lock lk{ remote_ready_splk_ };

@@ -41,7 +41,13 @@ round_robin::pick_next() noexcept {
 
 bool
 round_robin::has_ready_fibers() const noexcept {
-    return ! rqueue_.empty();
+    // the queue contains the dispatcher-context while another context is running
+    for ( context const& ctx : rqueue_) {
+        if ( ! ctx.is_context( type::dispatcher_context) ) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void

@@ -399,6 +399,16 @@ void test_sleep_for_floating_point() {
     BOOST_CHECK( std::chrono::milliseconds( 10) <= std::chrono::steady_clock::now() - start);
 }
 
+void test_has_ready_fibers() {
+    // the dispatcher fiber is ready now, but it is an implementation detail
+    boost::this_fiber::yield();
+    BOOST_CHECK( ! boost::fibers::has_ready_fibers() );
+    boost::fibers::fiber f( boost::fibers::launch::post, [](){});
+    BOOST_CHECK( boost::fibers::has_ready_fibers() );
+    f.join();
+    BOOST_CHECK( ! boost::fibers::has_ready_fibers() );
+}
+
 void do_wait( boost::fibers::barrier* b) {
     b->wait();
 }
@@ -442,6 +452,7 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_sleep_for) );
     test->add( BOOST_TEST_CASE( & test_sleep_until) );
     test->add( BOOST_TEST_CASE( & test_sleep_for_floating_point) );
+    test->add( BOOST_TEST_CASE( & test_has_ready_fibers) );
     test->add( BOOST_TEST_CASE( & test_detach) );
 
     return test;

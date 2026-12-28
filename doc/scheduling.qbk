@@ -108,6 +108,9 @@ queue.]]
 
 [variablelist
 [[Returns:] [`true` if scheduler has fibers ready to run.]]
+[[Note:] [The fiber manager passes its dispatcher fiber to `awakened()` like
+any other fiber. [class_link round_robin] does not take it into account here,
+because it does not execute code of the application.]]
 ]
 
 [member_heading algorithm..suspend_until]
