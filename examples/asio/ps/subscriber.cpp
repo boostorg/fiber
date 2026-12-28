@@ -8,9 +8,11 @@
 // file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 //
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <string>
 
 #include <boost/asio.hpp>
 
@@ -34,13 +36,21 @@ int main( int argc, char* argv[]) {
         char msg[max_length];
         std::string queue( argv[2]);
         std::memset( msg, '\0', max_length);
-        std::memcpy( msg, queue.c_str(), queue.size() );
+        queue.copy( msg, max_length - 1);
         boost::asio::write( s, boost::asio::buffer( msg, max_length) );
         for (;;) {
+            // fixed size message, a single read_some() might return a part of a message or
+            // more than one message
             char reply[max_length];
-            size_t reply_length = s.read_some( boost::asio::buffer( reply, max_length) );
+            boost::system::error_code ec;
+            boost::asio::read( s, boost::asio::buffer( reply, max_length), ec);
+            if ( ec == boost::asio::error::eof) {
+                break; // the publisher has closed the queue
+            } else if ( ec) {
+                throw boost::system::system_error( ec);
+            }
             std::cout << "published: ";
-            std::cout.write( reply, reply_length);
+            std::cout.write( reply, std::find( reply, reply + max_length, '\0') - reply);
             std::cout << std::endl;
         }
         return EXIT_SUCCESS;

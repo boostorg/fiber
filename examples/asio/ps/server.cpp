@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdlib>
-#include <cstring>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <iostream>
 #include <string>
+#include <utility>
 
 #include <boost/asio.hpp>
 #include <boost/utility.hpp>
@@ -26,7 +27,12 @@
 using boost::asio::ip::tcp;
 using boost::fibers::asio::use_fiber;
 
+// each message has a fixed size, shorter messages are padded with zeros
 const std::size_t max_length = 1024;
+
+std::string to_string( char const (& data)[max_length]) {
+    return std::string( data, std::find( data, data + max_length, '\0') );
+}
 
 class subscriber_session;
 typedef std::shared_ptr< subscriber_session > subscriber_session_ptr;
@@ -151,20 +157,22 @@ public:
         std::string queue;
         try {
             boost::system::error_code ec;
+            // fixed size message
+            char data[max_length];
             // read first message == queue name
             // async_ready() returns if the the complete message is read
             // until this the fiber is suspended until the complete message
             // is read int the given buffer 'data'
             boost::asio::async_read(
                     socket_,
-                    boost::asio::buffer( data_),
+                    boost::asio::buffer( data),
                     boost::asio::redirect_error( use_fiber, ec) );
             if ( ec) {
                 throw std::runtime_error("no queue from subscriber");
             }
             // first message is equal to the queue name the publisher
             // publishes to
-            queue = data_;
+            queue = to_string( data);
             // subscribe to new queue
             reg_.subscribe( queue, shared_from_this() );
             // read published messages
@@ -172,22 +180,26 @@ public:
                 // wait for a condition-variable for new messages
                 // the fiber will be suspended until the condition
                 // becomes true and the fiber is resumed
-                // published message is stored in buffer 'data_'
+                // the predicate is required: messages might have been published
+                // while this fiber was writing the previous one
                 std::unique_lock< boost::fibers::mutex > lk( mtx_);
-                cond_.wait( lk);
-                std::string data( data_);
+                cond_.wait( lk, [this](){ return ! messages_.empty(); });
+                std::string data( std::move( messages_.front() ) );
+                messages_.pop_front();
                 lk.unlock();
                 // message '<fini>' terminates subscription
                 if ( "<fini>" == data) {
                     break;
                 }
+                std::string buffer( data);
+                buffer.resize( max_length);
                 // async. write message to socket connected with
                 // subscriber
                 // async_write() returns if the complete message was written
                 // the fiber is suspended in the meanwhile
                 boost::asio::async_write(
                         socket_,
-                        boost::asio::buffer( data, data.size() ),
+                        boost::asio::buffer( buffer),
                         boost::asio::redirect_error( use_fiber, ec) );
                 if ( ec == boost::asio::error::eof) {
                     break; //connection closed cleanly by peer
@@ -208,8 +220,7 @@ public:
     // called from publisher_session (running in other fiber)
     void publish( std::string const& msg) {
         std::unique_lock< boost::fibers::mutex > lk( mtx_);
-        std::memset( data_, '\0', sizeof( data_));
-        std::memcpy( data_, msg.c_str(), (std::min)(max_length, msg.size()));
+        messages_.push_back( msg);
         cond_.notify_one();
     }
 
@@ -218,8 +229,8 @@ private:
     registry                        &   reg_;
     boost::fibers::mutex                mtx_;
     boost::fibers::condition_variable   cond_;
-    // fixed size message
-    char                                data_[max_length];
+    // messages that have not been sent yet
+    std::deque< std::string >           messages_;
 };
 
 
@@ -252,6 +263,7 @@ public:
     // this function is executed inside the fiber
     void run() {
         std::string queue;
+        bool registered = false;
         try {
             boost::system::error_code ec;
             // fixed size message
@@ -269,9 +281,10 @@ public:
             }
             // first message is equal to the queue name the publisher
             // publishes to
-            queue = data;
+            queue = to_string( data);
             // register the new queue
             reg_.register_queue( queue);
+            registered = true;
             // start publishing messages
             for (;;) {
                 // read message from publisher asynchronous
@@ -287,15 +300,17 @@ public:
                     throw boost::system::system_error( ec); //some other error
                 }
                 // publish message to all subscribers
-                reg_.publish( queue, std::string( data) );
+                reg_.publish( queue, to_string( data) );
             }
         } catch ( std::exception const& e) {
             std::cerr << "publisher [" << queue << "] failed: " << e.what() << std::endl;
         }
         // close socket
         socket_.close();
-        // unregister queue
-        reg_.unregister_queue( queue);
+        // unregister queue, unless it belongs to another publisher
+        if ( registered) {
+            reg_.unregister_queue( queue);
+        }
     }
 
 private:

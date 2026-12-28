@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <string>
 
 #include <boost/asio.hpp>
 
@@ -34,12 +35,14 @@ int main( int argc, char* argv[]) {
         char msg[max_length];
         std::string queue( argv[2]);
         std::memset( msg, '\0', max_length);
-        std::memcpy( msg, queue.c_str(), queue.size() );
+        queue.copy( msg, max_length - 1);
         boost::asio::write( s, boost::asio::buffer( msg, max_length) );
         for (;;) {
             std::cout << "publish: ";
-            char request[max_length];
-            std::cin.getline( request, max_length);
+            char request[max_length] = { '\0' };
+            if ( ! std::cin.getline( request, max_length) ) {
+                break; // end of the input
+            }
             boost::asio::write( s, boost::asio::buffer( request, max_length) );
         }
         return EXIT_SUCCESS;
