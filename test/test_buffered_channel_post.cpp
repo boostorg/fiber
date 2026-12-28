@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstddef>
 #include <chrono>
+#include <initializer_list>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -694,6 +695,86 @@ void test_push_notified_before_timeout() {
     BOOST_CHECK_EQUAL( 2, value);
 }
 
+void test_rangefor_break() {
+    {
+        boost::fibers::buffered_channel< counted_type > chan{ 4 };
+        chan.push( counted_type{ 1} );
+        chan.push( counted_type{ 2} );
+        for ( counted_type & val : chan) {
+            BOOST_CHECK_EQUAL( 1, val.value);
+            break;
+        }
+    }
+    BOOST_CHECK_EQUAL( (std::size_t)0, counted_type::count);
+}
+
+void test_rangefor_custom_allocator() {
+    allocation_counts counts;
+    boost::fibers::buffered_channel< int, counting_allocator< int > > chan(
+            4, counting_allocator< int >( counts));
+    chan.push( 1);
+    chan.push( 2);
+    chan.close();
+    std::vector< int > vec;
+    for ( int value : chan) {
+        vec.push_back( value);
+    }
+    BOOST_CHECK( ( std::vector< int >{ 1, 2 }) == vec);
+}
+
+void test_iterator_copy() {
+    typedef boost::fibers::buffered_channel< std::string >  channel_t;
+    const std::string first( 100, 'a'), second( 100, 'b');
+    channel_t chan{ 4 };
+    chan.push( first);
+    chan.push( second);
+    chan.close();
+    channel_t::iterator i = begin( chan);
+    channel_t::iterator j = i;
+    BOOST_CHECK( first == * i);
+    BOOST_CHECK( first == * j);
+    ++j;
+    BOOST_CHECK( first == * i);
+    BOOST_CHECK( second == * j);
+    i = j;
+    BOOST_CHECK( second == * i);
+    ++j;
+    BOOST_CHECK( end( chan) == j);
+    i = j;
+    BOOST_CHECK( end( chan) == i);
+}
+
+void test_iterator_traits() {
+    boost::fibers::buffered_channel< int > chan{ 4 };
+    chan.push( 1);
+    chan.push( 2);
+    chan.close();
+    const std::vector< int > vec( begin( chan), end( chan) );
+    BOOST_CHECK( ( std::vector< int >{ 1, 2 }) == vec);
+}
+
+// nestable{ n } does not copy n
+struct nestable {
+    int     depth;
+
+    explicit nestable( int depth_ = 0) :
+        depth( depth_) {
+    }
+
+    nestable( std::initializer_list< nestable > l) :
+        depth( l.begin()->depth + 1) {
+    }
+};
+
+void test_rangefor_initializer_list() {
+    boost::fibers::buffered_channel< nestable > chan{ 2 };
+    chan.push( nestable( 0) );
+    chan.close();
+    for ( nestable & value : chan) {
+        BOOST_CHECK_EQUAL( 0, value.depth);
+    }
+}
+
 boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     boost::unit_test::test_suite * test =
         BOOST_TEST_SUITE("Boost.Fiber: buffered_channel test suite");
@@ -736,6 +817,11 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
      test->add( BOOST_TEST_CASE( & test_rangefor_non_trivial_dtor) );
      test->add( BOOST_TEST_CASE( & test_pop_notified_before_timeout) );
      test->add( BOOST_TEST_CASE( & test_push_notified_before_timeout) );
+     test->add( BOOST_TEST_CASE( & test_rangefor_break) );
+     test->add( BOOST_TEST_CASE( & test_rangefor_custom_allocator) );
+     test->add( BOOST_TEST_CASE( & test_rangefor_initializer_list) );
+     test->add( BOOST_TEST_CASE( & test_iterator_copy) );
+     test->add( BOOST_TEST_CASE( & test_iterator_traits) );
 
     return test;
 }

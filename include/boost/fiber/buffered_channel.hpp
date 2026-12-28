@@ -17,11 +17,11 @@
 #include <utility>
 
 #include <boost/config.hpp>
-#include <boost/core/launder.hpp>
 
 #include <boost/fiber/channel_op_status.hpp>
 #include <boost/fiber/context.hpp>
 #include <boost/fiber/waker.hpp>
+#include <boost/fiber/detail/channel_iterator.hpp>
 #include <boost/fiber/detail/config.hpp>
 #include <boost/fiber/detail/convert.hpp>
 #include <boost/fiber/detail/spinlock.hpp>
@@ -312,83 +312,7 @@ public:
         return pop_impl_( value, &timeout_time);
     }
 
-    class iterator {
-    private:
-        typedef unsigned char storage_type[sizeof(value_type)];
-
-        buffered_channel    *            chan_{ nullptr };
-        alignas(value_type) storage_type storage_;
-
-        // Launder the pointer to the object placement-constructed in storage.
-        value_type * get_value_ptr_() noexcept {
-            return boost::core::launder(
-                reinterpret_cast< value_type * >( std::addressof( storage_) ) );
-        }
-
-        void increment_( bool initial = false) {
-            BOOST_ASSERT( nullptr != chan_);
-            try {
-                if ( ! initial) {
-                    get_value_ptr_()->~value_type();
-                }
-                ::new ( static_cast< void * >( std::addressof( storage_) ) ) value_type{ chan_->value_pop() };
-            } catch ( fiber_error const&) {
-                chan_ = nullptr;
-            }
-        }
-
-    public:
-        using iterator_category = std::input_iterator_tag;
-        using difference_type = std::ptrdiff_t;
-        using pointer = value_type *;
-        using reference = value_type &;
-
-        using pointer_t = pointer;
-        using reference_t = reference;
-
-        iterator() = default;
-
-        explicit iterator( buffered_channel< T > * chan) noexcept :
-            chan_{ chan } {
-            increment_( true);
-        }
-
-        iterator( iterator const& other) noexcept :
-            chan_{ other.chan_ } {
-        }
-
-        iterator & operator=( iterator const& other) noexcept {
-            if ( BOOST_LIKELY( this != & other) ) {
-                chan_ = other.chan_;
-            }
-            return * this;
-        }
-
-        bool operator==( iterator const& other) const noexcept {
-            return other.chan_ == chan_;
-        }
-
-        bool operator!=( iterator const& other) const noexcept {
-            return other.chan_ != chan_;
-        }
-
-        iterator & operator++() {
-            increment_();
-            return * this;
-        }
-
-        const iterator operator++( int) = delete;
-
-        reference_t operator*() noexcept {
-            return * get_value_ptr_();
-        }
-
-        pointer_t operator->() noexcept {
-            return get_value_ptr_();
-        }
-    };
-
-    friend class iterator;
+    using iterator = detail::channel_iterator< buffered_channel >;
 };
 
 template< typename T, typename Allocator >

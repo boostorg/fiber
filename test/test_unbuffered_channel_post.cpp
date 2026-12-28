@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -514,6 +515,21 @@ void test_issue_268() {
     BOOST_CHECK_EQUAL( 12, vec[1]);
 }
 
+void test_rangefor_break() {
+    {
+        boost::fibers::unbuffered_channel< counted_type > chan;
+        boost::fibers::fiber f(
+            boost::fibers::launch::post,
+            [&chan](){ chan.push( counted_type{ 1} ); });
+        for ( counted_type & val : chan) {
+            BOOST_CHECK_EQUAL( 1, val.value);
+            break;
+        }
+        f.join();
+    }
+    BOOST_CHECK_EQUAL( (std::size_t)0, counted_type::count);
+}
+
 boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     boost::unit_test::test_suite * test =
         BOOST_TEST_SUITE("Boost.Fiber: unbuffered_channel test suite");
@@ -546,6 +562,7 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
      test->add( BOOST_TEST_CASE( & test_rangefor_non_trivial_dtor) );
      test->add( BOOST_TEST_CASE( & test_issue_181) );
      test->add( BOOST_TEST_CASE( & test_issue_268) );
+     test->add( BOOST_TEST_CASE( & test_rangefor_break) );
 
     return test;
 }
