@@ -77,7 +77,7 @@ bool rtm_test() noexcept {
     bool result;
     __asm__ __volatile__
     (
-        ".byte 0x0f,0x01,0xd6; setz %0"
+        ".byte 0x0f,0x01,0xd6; setnz %0"
         : "=q" (result)
         :
         : "memory"

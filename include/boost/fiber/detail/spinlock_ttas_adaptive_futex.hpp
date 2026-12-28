@@ -15,6 +15,7 @@
 
 #include <boost/config.hpp>
 
+#include <boost/fiber/detail/backoff_seed.hpp>
 #include <boost/fiber/detail/config.hpp>
 #include <boost/fiber/detail/cpu_relax.hpp>
 #include <boost/fiber/detail/futex.hpp>
@@ -35,6 +36,11 @@ private:
     std::atomic< std::int32_t >                 value_{ 0 };
     std::atomic< std::int32_t >                 retries_{ 0 };
 
+    // used by spinlock_rtm
+    bool is_locked_( std::memory_order order) const noexcept {
+        return 0 != value_.load( order);
+    }
+
 public:
     spinlock_ttas_adaptive_futex() = default;
 
@@ -42,7 +48,7 @@ public:
     spinlock_ttas_adaptive_futex & operator=( spinlock_ttas_adaptive_futex const&) = delete;
 
     void lock() noexcept {
-        static thread_local std::minstd_rand generator{ std::random_device{}() };
+        static thread_local std::minstd_rand generator{ backoff_seed() };
         std::int32_t collisions = 0, retries = 0, expected = 0;
         const std::int32_t prev_retries = retries_.load( std::memory_order_relaxed);
         const std::int32_t max_relax_retries = (std::min)(
@@ -127,7 +133,7 @@ public:
     }
 
     void unlock() noexcept {
-        if ( 1 != value_.fetch_sub( 1, std::memory_order_acquire) ) {
+        if ( 1 != value_.fetch_sub( 1, std::memory_order_release) ) {
             value_.store( 0, std::memory_order_release);
             futex_wake( & value_);
         }

@@ -16,10 +16,10 @@
 
 #include <boost/config.hpp>
 
+#include <boost/fiber/detail/backoff_seed.hpp>
 #include <boost/fiber/detail/config.hpp>
 #include <boost/fiber/detail/cpu_relax.hpp>
 #include <boost/fiber/detail/rtm.hpp>
-#include <boost/fiber/detail/spinlock_status.hpp>
 
 namespace boost {
 namespace fibers {
@@ -37,13 +37,13 @@ public:
     spinlock_rtm & operator=( spinlock_rtm const&) = delete;
 
     void lock() noexcept {
-        static thread_local std::minstd_rand generator{ std::random_device{}() };
+        static thread_local std::minstd_rand generator{ backoff_seed() };
         std::size_t collisions = 0 ;
         for ( std::size_t retries = 0; retries < BOOST_FIBERS_RETRY_THRESHOLD; ++retries) {
             std::uint32_t status;
             if ( rtm_status::success == ( status = rtm_begin() ) ) {
                 // add lock to read-set
-                if ( spinlock_status::unlocked == splk_.state_.load( std::memory_order_relaxed) ) {
+                if ( ! splk_.is_locked_( std::memory_order_relaxed) ) {
                     // lock is free, enter critical section
                     return;
                 }
@@ -73,7 +73,7 @@ public:
                 // abort was not caused by a nested transaction
                 // wait till lock becomes free again
                 std::size_t count = 0;
-                while ( spinlock_status::locked == splk_.state_.load( std::memory_order_relaxed) ) {
+                while ( splk_.is_locked_( std::memory_order_relaxed) ) {
                     if ( BOOST_FIBERS_SPIN_BEFORE_SLEEP0 > count) {
                         ++count;
                         cpu_relax();
@@ -102,21 +102,24 @@ public:
     }
 
     BOOST_ATTRIBUTE_NODISCARD bool try_lock() noexcept {
-        if ( rtm_status::success != rtm_begin() ) {
-            return false;
-        }
-
-        // add lock to read-set
-        if ( spinlock_status::unlocked != splk_.state_.load( std::memory_order_relaxed) ) {
+        if ( rtm_status::success == rtm_begin() ) {
+            // add lock to read-set
+            if ( ! splk_.is_locked_( std::memory_order_relaxed) ) {
+                // lock is free, enter critical section
+                return true;
+            }
             // lock was acquired by another thread
             // explicit abort of transaction with abort argument 'lock not free'
             rtm_abort_lock_not_free();
         }
-        return true;
+        // Transaction aborted, maybe because the critical section can not be executed as
+        // transaction, for instance because of a system call. Without this fallback a
+        // caller that tries again would never succeed.
+        return splk_.try_lock();
     }
 
     void unlock() noexcept {
-        if ( spinlock_status::unlocked == splk_.state_.load( std::memory_order_acquire) ) {
+        if ( ! splk_.is_locked_( std::memory_order_acquire) ) {
             rtm_end();
         } else {
             splk_.unlock();

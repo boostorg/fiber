@@ -16,6 +16,7 @@
 
 #include <boost/config.hpp>
 
+#include <boost/fiber/detail/backoff_seed.hpp>
 #include <boost/fiber/detail/config.hpp>
 #include <boost/fiber/detail/cpu_relax.hpp>
 #include <boost/fiber/detail/spinlock_status.hpp>
@@ -35,6 +36,11 @@ private:
 
     std::atomic< spinlock_status >              state_{ spinlock_status::unlocked };
 
+    // used by spinlock_rtm
+    bool is_locked_( std::memory_order order) const noexcept {
+        return spinlock_status::locked == state_.load( order);
+    }
+
 public:
     spinlock_ttas() = default;
 
@@ -42,7 +48,7 @@ public:
     spinlock_ttas & operator=( spinlock_ttas const&) = delete;
 
     void lock() noexcept {
-        static thread_local std::minstd_rand generator{ std::random_device{}() };
+        static thread_local std::minstd_rand generator{ backoff_seed() };
         std::size_t collisions = 0 ;
         for (;;) {
             // avoid using multiple pause instructions for a delay of a specific cycle count

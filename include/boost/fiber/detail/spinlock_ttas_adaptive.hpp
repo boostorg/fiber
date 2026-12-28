@@ -11,11 +11,13 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <random>
 #include <thread>
 
 #include <boost/config.hpp>
 
+#include <boost/fiber/detail/backoff_seed.hpp>
 #include <boost/fiber/detail/config.hpp>
 #include <boost/fiber/detail/cpu_relax.hpp>
 #include <boost/fiber/detail/spinlock_status.hpp>
@@ -34,7 +36,13 @@ private:
     friend class spinlock_rtm;
 
     std::atomic< spinlock_status >              state_{ spinlock_status::unlocked };
-    std::atomic< std::size_t >                  retries_{ 0 };
+    // signed: retries of an uncontended lock are less than the average
+    std::atomic< std::int32_t >                 retries_{ 0 };
+
+    // used by spinlock_rtm
+    bool is_locked_( std::memory_order order) const noexcept {
+        return spinlock_status::locked == state_.load( order);
+    }
 
 public:
     spinlock_ttas_adaptive() = default;
@@ -43,15 +51,15 @@ public:
     spinlock_ttas_adaptive & operator=( spinlock_ttas_adaptive const&) = delete;
 
     void lock() noexcept {
-        static thread_local std::minstd_rand generator{ std::random_device{}() };
+        static thread_local std::minstd_rand generator{ backoff_seed() };
         std::size_t collisions = 0 ;
         for (;;) {
-            std::size_t retries = 0;
-            const std::size_t prev_retries = retries_.load( std::memory_order_relaxed);
-            const std::size_t max_relax_retries = (std::min)(
-                    static_cast< std::size_t >( BOOST_FIBERS_SPIN_BEFORE_SLEEP0), 2 * prev_retries + 10);
-            const std::size_t max_sleep_retries = (std::min)(
-                    static_cast< std::size_t >( BOOST_FIBERS_SPIN_BEFORE_YIELD), 2 * prev_retries + 10);
+            std::int32_t retries = 0;
+            const std::int32_t prev_retries = retries_.load( std::memory_order_relaxed);
+            const std::int32_t max_relax_retries = (std::min)(
+                    static_cast< std::int32_t >( BOOST_FIBERS_SPIN_BEFORE_SLEEP0), 2 * prev_retries + 10);
+            const std::int32_t max_sleep_retries = (std::min)(
+                    static_cast< std::int32_t >( BOOST_FIBERS_SPIN_BEFORE_YIELD), 2 * prev_retries + 10);
             // avoid using multiple pause instructions for a delay of a specific cycle count
             // the delay of cpu_relax() (pause on Intel) depends on the processor family
             // the cycle count can not guaranteed from one system to the next
