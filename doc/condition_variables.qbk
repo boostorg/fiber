@@ -89,7 +89,9 @@ threads.
 __boost_fiber__ provides both [class_link condition_variable] and [class_link
 condition_variable_any]. `boost::fibers::condition_variable` can only wait on
 __unique_lock__`< boost::fibers::`[class_link mutex]` >` while
-`boost::fibers::condition_variable_any` can wait on user-defined lock types.
+`boost::fibers::condition_variable_any` can wait on user-defined lock types. The
+functions `lock()` and `unlock()` of such a type may suspend the fiber, for instance
+because a reader/writer lock is composed of a `mutex` and a `condition_variable`.
 
 [#condition_variable_spurious_wakeups]
 [heading No Spurious Wakeups]

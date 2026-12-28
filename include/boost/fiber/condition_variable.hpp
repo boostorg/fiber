@@ -16,10 +16,12 @@
 #include <boost/assert.hpp>
 #include <boost/config.hpp>
 #include <boost/context/detail/config.hpp>
+#include <boost/intrusive/list.hpp>
 
 #include <boost/fiber/context.hpp>
 #include <boost/fiber/detail/config.hpp>
 #include <boost/fiber/detail/convert.hpp>
+#include <boost/fiber/detail/one_shot_event.hpp>
 #include <boost/fiber/detail/spinlock.hpp>
 #include <boost/fiber/exceptions.hpp>
 #include <boost/fiber/mutex.hpp>
@@ -32,7 +34,7 @@
 
 #ifdef _MSC_VER
 # pragma warning(push)
-//# pragma warning(disable:4251)
+# pragma warning(disable:4251)
 #endif
 
 namespace boost {
@@ -43,16 +45,66 @@ enum class cv_status {
     timeout
 };
 
+namespace detail {
+
+// relocks the lock of the application before a wait operation returns
+template< typename LockType >
+void relock( LockType & lt) {
+    try {
+        lt.lock();
+#if defined(BOOST_CONTEXT_HAS_CXXABI_H)
+    } catch ( abi::__forced_unwind const&) {
+        throw;
+#endif
+    } catch (...) {
+        std::terminate();
+    }
+}
+
+}
+
 class BOOST_FIBERS_DECL condition_variable_any {
 private:
-    detail::spinlock    wait_queue_splk_{};
-    wait_queue          wait_queue_{};
+    // lives on the stack of a waiting fiber
+    struct waiter : public intrusive::list_base_hook<> {
+        detail::one_shot_event  event{};
+    };
+    typedef intrusive::list<
+        waiter,
+        intrusive::constant_time_size< false >
+    >                           waiter_queue_type;
+
+    // protects waiters_, not owned while the lock of the application is unlocked
+    detail::spinlock    splk_{};
+    waiter_queue_type   waiters_{};
+
+    void enqueue_( waiter &) noexcept;
+
+    // returns false if the waiter was already notified
+    bool dequeue_( waiter &) noexcept;
+
+    // Unlocking a user-defined lock might suspend the fiber. If it is notified meanwhile, its
+    // event stores the notification, thus the next wait operation of the event returns
+    // immediately.
+    template< typename LockType >
+    void enqueue_and_unlock_( waiter & w, LockType & lt) {
+        enqueue_( w);
+        try {
+            lt.unlock();
+        } catch (...) {
+            if ( ! dequeue_( w) ) {
+                // this fiber does not consume the notification
+                notify_one();
+            }
+            throw;
+        }
+    }
 
 public:
     condition_variable_any() = default;
 
     ~condition_variable_any() {
-        BOOST_ASSERT( wait_queue_.empty() );
+        BOOST_ASSERT( waiters_.empty() );
     }
 
     condition_variable_any( condition_variable_any const&) = delete;
@@ -64,23 +116,11 @@ public:
 
     template< typename LockType >
     void wait( LockType & lt) {
-        context * active_ctx = context::active();
+        waiter w;
         // atomically call lt.unlock() and block on *this
-        // store this fiber in waiting-queue
-        detail::spinlock_lock lk{ wait_queue_splk_ };
-        lt.unlock();
-        wait_queue_.suspend_and_wait( lk, active_ctx);
-
-        // relock external again before returning
-        try {
-            lt.lock();
-#if defined(BOOST_CONTEXT_HAS_CXXABI_H)
-        } catch ( abi::__forced_unwind const&) {
-            throw;
-#endif
-        } catch (...) {
-            std::terminate();
-        }
+        enqueue_and_unlock_( w, lt);
+        w.event.wait();
+        detail::relock( lt);
     }
 
     template< typename LockType, typename Pred >
@@ -92,27 +132,16 @@ public:
 
     template< typename LockType, typename Clock, typename Duration >
     cv_status wait_until( LockType & lt, std::chrono::time_point< Clock, Duration > const& timeout_time_) {
-        context * active_ctx = context::active();
-        cv_status status = cv_status::no_timeout;
         std::chrono::steady_clock::time_point timeout_time = detail::convert( timeout_time_);
+        waiter w;
         // atomically call lt.unlock() and block on *this
-        // store this fiber in waiting-queue
-        detail::spinlock_lock lk{ wait_queue_splk_ };
-        // unlock external lt
-        lt.unlock();
-        if ( ! wait_queue_.suspend_and_wait_until( lk, active_ctx, timeout_time)) {
-            status = cv_status::timeout;
-        }
-        // relock external again before returning
-        try {
-            lt.lock();
-#if defined(BOOST_CONTEXT_HAS_CXXABI_H)
-        } catch ( abi::__forced_unwind const&) {
-            throw;
-#endif
-        } catch (...) {
-            std::terminate();
-        }
+        enqueue_and_unlock_( w, lt);
+        // notify_one() might have selected this fiber after the deadline: then it is not a
+        // timeout, because the notification does not reach any other fiber
+        const cv_status status = ! w.event.wait_until( timeout_time) && dequeue_( w)
+            ? cv_status::timeout
+            : cv_status::no_timeout;
+        detail::relock( lt);
         return status;
     }
 
@@ -140,27 +169,33 @@ public:
 
 class BOOST_FIBERS_DECL condition_variable {
 private:
-    condition_variable_any      cnd_;
+    detail::spinlock    wait_queue_splk_{};
+    wait_queue          wait_queue_{};
+
+    void wait_( std::unique_lock< mutex > &);
+
+    cv_status wait_until_( std::unique_lock< mutex > &,
+                           std::chrono::steady_clock::time_point const&);
 
 public:
     condition_variable() = default;
 
+    ~condition_variable() {
+        BOOST_ASSERT( wait_queue_.empty() );
+    }
+
     condition_variable( condition_variable const&) = delete;
     condition_variable & operator=( condition_variable const&) = delete;
 
-    void notify_one() noexcept {
-        cnd_.notify_one();
-    }
+    void notify_one() noexcept;
 
-    void notify_all() noexcept {
-        cnd_.notify_all();
-    }
+    void notify_all() noexcept;
 
     void wait( std::unique_lock< mutex > & lt) {
         // pre-condition
         BOOST_ASSERT( lt.owns_lock() );
         BOOST_ASSERT( context::active() == lt.mutex()->owner_);
-        cnd_.wait( lt);
+        wait_( lt);
         // post-condition
         BOOST_ASSERT( lt.owns_lock() );
         BOOST_ASSERT( context::active() == lt.mutex()->owner_);
@@ -171,7 +206,9 @@ public:
         // pre-condition
         BOOST_ASSERT( lt.owns_lock() );
         BOOST_ASSERT( context::active() == lt.mutex()->owner_);
-        cnd_.wait( lt, pred);
+        while ( ! pred() ) {
+            wait_( lt);
+        }
         // post-condition
         BOOST_ASSERT( lt.owns_lock() );
         BOOST_ASSERT( context::active() == lt.mutex()->owner_);
@@ -183,7 +220,7 @@ public:
         // pre-condition
         BOOST_ASSERT( lt.owns_lock() );
         BOOST_ASSERT( context::active() == lt.mutex()->owner_);
-        cv_status result = cnd_.wait_until( lt, timeout_time);
+        cv_status result = wait_until_( lt, detail::convert( timeout_time) );
         // post-condition
         BOOST_ASSERT( lt.owns_lock() );
         BOOST_ASSERT( context::active() == lt.mutex()->owner_);
@@ -196,7 +233,14 @@ public:
         // pre-condition
         BOOST_ASSERT( lt.owns_lock() );
         BOOST_ASSERT( context::active() == lt.mutex()->owner_);
-        bool result = cnd_.wait_until( lt, timeout_time, pred);
+        bool result = pred();
+        while ( ! result) {
+            const cv_status status = wait_until_( lt, detail::convert( timeout_time) );
+            result = pred();
+            if ( cv_status::timeout == status) {
+                break;
+            }
+        }
         // post-condition
         BOOST_ASSERT( lt.owns_lock() );
         BOOST_ASSERT( context::active() == lt.mutex()->owner_);
@@ -206,27 +250,13 @@ public:
     template< typename Rep, typename Period >
     cv_status wait_for( std::unique_lock< mutex > & lt,
                         std::chrono::duration< Rep, Period > const& timeout_duration) {
-        // pre-condition
-        BOOST_ASSERT( lt.owns_lock() );
-        BOOST_ASSERT( context::active() == lt.mutex()->owner_);
-        cv_status result = cnd_.wait_for( lt, timeout_duration);
-        // post-condition
-        BOOST_ASSERT( lt.owns_lock() );
-        BOOST_ASSERT( context::active() == lt.mutex()->owner_);
-        return result;
+        return wait_until( lt, detail::convert( timeout_duration) );
     }
 
     template< typename Rep, typename Period, typename Pred >
     bool wait_for( std::unique_lock< mutex > & lt,
                    std::chrono::duration< Rep, Period > const& timeout_duration, Pred pred) {
-        // pre-condition
-        BOOST_ASSERT( lt.owns_lock() );
-        BOOST_ASSERT( context::active() == lt.mutex()->owner_);
-        bool result = cnd_.wait_for( lt, timeout_duration, pred);
-        // post-condition
-        BOOST_ASSERT( lt.owns_lock() );
-        BOOST_ASSERT( context::active() == lt.mutex()->owner_);
-        return result;
+        return wait_until( lt, detail::convert( timeout_duration), pred);
     }
 };
 

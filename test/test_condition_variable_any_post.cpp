@@ -11,7 +11,9 @@
 #include <cstdio>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <stdexcept>
+#include <system_error>
 #include <vector>
 
 #include <boost/test/unit_test.hpp>
@@ -484,6 +486,86 @@ void test_condition_wait_for_pred() {
     do_test_condition_wait_for_pred();
 }
 
+// unlock() suspends the fiber, like the one of a lock that is composed of a mutex and a
+// condition variable
+class suspending_lock {
+private:
+    boost::fibers::mutex    mtx_{};
+    ms                      duration_;
+
+public:
+    explicit suspending_lock( ms duration = ms( 0) ) :
+        duration_( duration) {
+    }
+
+    void lock() {
+        mtx_.lock();
+    }
+
+    void unlock() {
+        mtx_.unlock();
+        boost::this_fiber::sleep_for( duration_);
+    }
+};
+
+// the condition variable is used by another fiber while a waiting fiber is still suspended
+// in unlock()
+void test_suspending_unlock() {
+    suspending_lock mtx;
+    boost::fibers::condition_variable_any cond;
+    bool ready = false;
+    int awoken = 0;
+    std::vector< boost::fibers::fiber > fibers;
+    for ( int i = 0; i < 3; ++i) {
+        fibers.emplace_back( boost::fibers::launch::post, [&mtx,&cond,&ready,&awoken](){
+            std::unique_lock< suspending_lock > lk( mtx);
+            cond.wait( lk, [&ready](){ return ready; });
+            ++awoken;
+        });
+    }
+    fibers.emplace_back( boost::fibers::launch::post, [&mtx,&cond,&ready](){
+        std::unique_lock< suspending_lock > lk( mtx);
+        ready = true;
+        cond.notify_one();
+        cond.notify_all();
+    });
+    for ( boost::fibers::fiber & f : fibers) {
+        f.join();
+    }
+    BOOST_CHECK_EQUAL( 3, awoken);
+}
+
+void test_suspending_unlock_wait_for() {
+    // unlock() takes longer than the timeout
+    suspending_lock mtx( ms( 50) );
+    boost::fibers::condition_variable_any cond;
+    boost::fibers::cv_status status = boost::fibers::cv_status::timeout;
+    boost::fibers::fiber f( boost::fibers::launch::post, [&mtx,&cond,&status](){
+        std::unique_lock< suspending_lock > lk( mtx);
+        status = cond.wait_for( lk, ms( 1) );
+    });
+    boost::this_fiber::sleep_for( ms( 20) );
+    // must not get lost
+    cond.notify_one();
+    f.join();
+    BOOST_CHECK( boost::fibers::cv_status::no_timeout == status);
+
+    std::unique_lock< suspending_lock > lk( mtx);
+    BOOST_CHECK( boost::fibers::cv_status::timeout == cond.wait_for( lk, ms( 1) ) );
+}
+
+void test_unlock_throws() {
+    boost::fibers::mutex mtx;
+    boost::fibers::condition_variable_any cond;
+    // does not own the mutex
+    std::unique_lock< boost::fibers::mutex > lk( mtx, std::defer_lock);
+    BOOST_CHECK_THROW( cond.wait( lk), std::system_error);
+    BOOST_CHECK_THROW( cond.wait_for( lk, ms( 1) ), std::system_error);
+    // must not access the fibers that have failed to wait
+    cond.notify_one();
+    cond.notify_all();
+}
+
 boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     boost::unit_test::test_suite * test =
         BOOST_TEST_SUITE("Boost.Fiber: condition_variable_any test suite");
@@ -496,6 +578,9 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_condition_wait_until_pred) );
     test->add( BOOST_TEST_CASE( & test_condition_wait_for) );
     test->add( BOOST_TEST_CASE( & test_condition_wait_for_pred) );
+    test->add( BOOST_TEST_CASE( & test_suspending_unlock) );
+    test->add( BOOST_TEST_CASE( & test_suspending_unlock_wait_for) );
+    test->add( BOOST_TEST_CASE( & test_unlock_throws) );
 
 	return test;
 }

@@ -6,6 +6,8 @@
 #ifndef BOOST_FIBERS_DETAIL_ONE_SHOT_EVENT_H
 #define BOOST_FIBERS_DETAIL_ONE_SHOT_EVENT_H
 
+#include <chrono>
+
 #include <boost/assert.hpp>
 #include <boost/config.hpp>
 
@@ -51,6 +53,23 @@ public:
             // unlocks lk after the switch to the next context
             active_ctx->suspend( lk);
         }
+    }
+
+    // Returns false if the deadline was reached before signal() was called. In this case the
+    // caller has to ensure that nobody executes signal() before it destroys the event.
+    bool wait_until( std::chrono::steady_clock::time_point const& timeout_time) noexcept {
+        context * active_ctx = context::active();
+        BOOST_ASSERT_MSG( ! active_ctx->is_context( type::dispatcher_context),
+                          "dispatcher-context must not be suspended");
+        spinlock_lock lk{ splk_ };
+        BOOST_ASSERT( ! waiting_);
+        if ( signaled_) {
+            return true;
+        }
+        waker_ = active_ctx->create_waker();
+        waiting_ = true;
+        // unlocks lk after the switch to the next context
+        return active_ctx->wait_until( timeout_time, lk, waker( waker_) );
     }
 
     void signal() noexcept {
