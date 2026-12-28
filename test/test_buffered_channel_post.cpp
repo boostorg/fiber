@@ -10,6 +10,7 @@
 #include <initializer_list>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -695,6 +696,114 @@ void test_push_notified_before_timeout() {
     BOOST_CHECK_EQUAL( 2, value);
 }
 
+struct throwing_type {
+    int     value;
+    // the object throws if it is copied or if another object is assigned
+    bool    throws;
+
+    explicit throwing_type( int value_ = 0, bool throws_ = false) :
+        value( value_),
+        throws( throws_) {
+    }
+
+    throwing_type( throwing_type const& other) :
+        value( other.value),
+        throws( other.throws) {
+        if ( throws) {
+            throw std::runtime_error("copy");
+        }
+    }
+
+    throwing_type & operator=( throwing_type const& other) {
+        if ( throws) {
+            throw std::runtime_error("assignment");
+        }
+        value = other.value;
+        return * this;
+    }
+};
+
+// a woken fiber that throws has to pass the wake-up on to the next waiting fiber
+void test_push_throws() {
+    boost::fibers::buffered_channel< throwing_type > c( 2);
+    int waiting = 0;
+    bool thrown = false, pushed = false;
+    BOOST_CHECK( boost::fibers::channel_op_status::success == c.push( throwing_type( 1) ) );
+    boost::fibers::fiber f1(
+        boost::fibers::launch::post,
+        [&c,&waiting,&thrown](){
+            throwing_type value( 2, true);
+            ++waiting;
+            try {
+                c.push( value);
+            } catch ( std::runtime_error const&) {
+                thrown = true;
+            }
+        });
+    boost::fibers::fiber f2(
+        boost::fibers::launch::post,
+        [&c,&waiting,&pushed](){
+            ++waiting;
+            c.push( throwing_type( 3) );
+            pushed = true;
+        });
+    while ( 2 > waiting) {
+        boost::this_fiber::yield();
+    }
+    throwing_type value;
+    BOOST_CHECK( boost::fibers::channel_op_status::success == c.pop( value) );
+    BOOST_CHECK_EQUAL( 1, value.value);
+    for ( int i = 0; i < 10 && ! pushed; ++i) {
+        boost::this_fiber::yield();
+    }
+    BOOST_CHECK( thrown);
+    BOOST_CHECK( pushed);
+    // wakes the other fiber if the test has failed
+    c.close();
+    BOOST_CHECK( boost::fibers::channel_op_status::success == c.pop( value) );
+    BOOST_CHECK_EQUAL( 3, value.value);
+    f1.join();
+    f2.join();
+}
+
+void test_pop_throws() {
+    boost::fibers::buffered_channel< throwing_type > c( 2);
+    int waiting = 0;
+    bool thrown = false, popped = false;
+    boost::fibers::fiber f1(
+        boost::fibers::launch::post,
+        [&c,&waiting,&thrown](){
+            throwing_type value( 0, true);
+            ++waiting;
+            try {
+                c.pop( value);
+            } catch ( std::runtime_error const&) {
+                thrown = true;
+            }
+        });
+    boost::fibers::fiber f2(
+        boost::fibers::launch::post,
+        [&c,&waiting,&popped](){
+            throwing_type value;
+            ++waiting;
+            c.pop( value);
+            popped = 1 == value.value;
+        });
+    while ( 2 > waiting) {
+        boost::this_fiber::yield();
+    }
+    BOOST_CHECK( boost::fibers::channel_op_status::success == c.push( throwing_type( 1) ) );
+    for ( int i = 0; i < 10 && ! popped; ++i) {
+        boost::this_fiber::yield();
+    }
+    BOOST_CHECK( thrown);
+    BOOST_CHECK( popped);
+    // wakes the other fiber if the test has failed
+    c.close();
+    f1.join();
+    f2.join();
+}
+
 void test_rangefor_break() {
     {
         boost::fibers::buffered_channel< counted_type > chan{ 4 };
@@ -817,6 +926,8 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
      test->add( BOOST_TEST_CASE( & test_rangefor_non_trivial_dtor) );
      test->add( BOOST_TEST_CASE( & test_pop_notified_before_timeout) );
      test->add( BOOST_TEST_CASE( & test_push_notified_before_timeout) );
+     test->add( BOOST_TEST_CASE( & test_push_throws) );
+     test->add( BOOST_TEST_CASE( & test_pop_throws) );
      test->add( BOOST_TEST_CASE( & test_rangefor_break) );
      test->add( BOOST_TEST_CASE( & test_rangefor_custom_allocator) );
      test->add( BOOST_TEST_CASE( & test_rangefor_initializer_list) );

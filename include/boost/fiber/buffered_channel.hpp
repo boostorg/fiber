@@ -44,6 +44,31 @@ public:
 private:
 	using slot_type = value_type;
 
+    // A waiting fiber that was notified, but leaves with an exception, would keep the
+    // notification: pass it on to another fiber.
+    class notify_on_exception {
+    private:
+        wait_queue  *   queue_;
+
+    public:
+        explicit notify_on_exception( wait_queue & queue) noexcept :
+            queue_{ & queue } {
+        }
+
+        ~notify_on_exception() {
+            if ( nullptr != queue_) {
+                queue_->notify_one();
+            }
+        }
+
+        notify_on_exception( notify_on_exception const&) = delete;
+        notify_on_exception & operator=( notify_on_exception const&) = delete;
+
+        void dismiss() noexcept {
+            queue_ = nullptr;
+        }
+    };
+
     mutable detail::spinlock   splk_{};
     wait_queue                                          waiting_producers_{};
     wait_queue                                          waiting_consumers_{};
@@ -68,21 +93,27 @@ private:
 
     template< typename U >
     void push_value_( U && value) {
+        notify_on_exception guard{ waiting_producers_ };
         std::allocator_traits< allocator_type >::construct(
                 allocator_, slots_ + pidx_, std::forward< U >( value));
+        guard.dismiss();
         pidx_ = (pidx_ + 1) % capacity_;
         waiting_consumers_.notify_one();
     }
 
     void pop_value_( value_type & value) {
+        notify_on_exception guard{ waiting_consumers_ };
         value = std::move( slots_[cidx_]);
+        guard.dismiss();
         std::allocator_traits< allocator_type >::destroy( allocator_, slots_ + cidx_);
         cidx_ = (cidx_ + 1) % capacity_;
         waiting_producers_.notify_one();
     }
 
     value_type pop_value_() {
+        notify_on_exception guard{ waiting_consumers_ };
         value_type value = std::move( slots_[cidx_]);
+        guard.dismiss();
         std::allocator_traits< allocator_type >::destroy( allocator_, slots_ + cidx_);
         cidx_ = (cidx_ + 1) % capacity_;
         waiting_producers_.notify_one();
