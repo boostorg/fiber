@@ -28,6 +28,18 @@ class context;
 
 namespace algo {
 
+// The waiting fibers of an algorithm that shares fibers between threads. They do not belong to a
+// thread, therefore the pool has to exist as long as a fiber waits.
+class BOOST_FIBERS_DECL fiber_pool {
+public:
+    virtual ~fiber_pool() = default;
+
+    // Makes a waiting context ready. Called by the thread that has notified the context, this
+    // thread does not necessarily execute fibers. Returns false if the context belongs to a
+    // scheduler again, then the caller passes it to this scheduler.
+    virtual bool make_ready( context *) noexcept = 0;
+};
+
 class BOOST_FIBERS_DECL algorithm {
 private:
     std::atomic< std::size_t >    use_count_{ 0 };
@@ -57,11 +69,24 @@ public:
     virtual void attach_thread_() noexcept {
     }
 
-    // Called by the scheduler before the thread terminates or replaces this algorithm -- don't
-    // directly call. From now on pick_next() and has_ready_fibers() only have to deal with the
-    // fibers that no other thread resumes. Overridden by algorithms that share fibers with
-    // other threads.
-    virtual void detach_thread_() noexcept {
+    // Called by the scheduler before the thread terminates (true) or replaces this algorithm
+    // (false) -- don't directly call. From now on pick_next() and has_ready_fibers() only have
+    // to deal with the fibers that no other thread resumes. Overridden by algorithms that share
+    // fibers with other threads.
+    virtual void detach_thread_( bool /* terminates */) noexcept {
+    }
+
+    // Called by the scheduler of a terminating thread that does not own a worker-context --
+    // don't directly call. The thread continues to execute fibers until it returns true.
+    // Overridden by algorithms with fibers that do not belong to a thread.
+    virtual bool finished_() noexcept {
+        return ! has_ready_fibers();
+    }
+
+    // Called by the scheduler after a context was suspended by a wait operation -- don't
+    // directly call. The context can not be notified before this function returns. An algorithm
+    // that shares fibers with other threads might move the context to a fiber_pool.
+    virtual void suspended_( context *) noexcept {
     }
 
     #if !defined(BOOST_EMBTC)

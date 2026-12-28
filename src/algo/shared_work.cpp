@@ -23,7 +23,7 @@ namespace boost {
 namespace fibers {
 namespace algo {
 
-struct shared_work::pool {
+struct shared_work::pool final : public fiber_pool {
     typedef intrusive::list<
                 shared_work,
                 intrusive::member_hook<
@@ -36,10 +36,22 @@ struct shared_work::pool {
     // ready worker fibers, they do not belong to any scheduler
     queue_type          ready{};
     std::size_t         size{ 0 };
+    // worker fibers that wait without a deadline, they do not belong to any scheduler either
+    scheduler::worker_queue_type    waiting{};
     // count of threads that take fibers from the queue
     std::size_t         members{ 0 };
     // instances of members whose thread is suspended
     idle_queue_type     idle{};
+    // The terminating thread that has to execute the remaining fibers, nullptr if there are
+    // members. There is always a member or this thread if ready or waiting contain a fiber.
+    shared_work     *   last{ nullptr };
+
+    // The thread of algo has added a fiber. Nobody else executes it if all members have left.
+    void added_by( shared_work * algo) noexcept {
+        if ( 0 == members && nullptr == last) {
+            last = algo;
+        }
+    }
 
     // Resumes one suspended thread, the caller owns mtx. Without the lock the thread might
     // resume for another reason and destroy its algorithm before it is notified.
@@ -48,7 +60,23 @@ struct shared_work::pool {
             shared_work & algo = idle.front();
             idle.pop_front();
             algo.cnd_.notify_one();
+        } else if ( nullptr != last) {
+            last->cnd_.notify_one();
         }
+    }
+
+    bool make_ready( context * ctx) noexcept override {
+        std::unique_lock< std::mutex > lk{ mtx };
+        if ( nullptr != ctx->get_scheduler() ) {
+            // the last member has taken the fiber along, see detach_thread_()
+            return false;
+        }
+        ctx->worker_unlink();
+        ctx->ready_link( ready);
+        ++size;
+        wake_one();
+        // last access, see awakened()
+        return true;
     }
 };
 
@@ -64,7 +92,7 @@ shared_work::get_pool_() noexcept {
 // threads: it has not to wait until the queue is empty. The last thread must not leave a fiber.
 bool
 shared_work::can_take_() const noexcept {
-    return ! pool_.ready.empty() && ( member_ || 0 == pool_.members);
+    return ! pool_.ready.empty() && ( member_ || this == pool_.last);
 }
 
 shared_work::shared_work() :
@@ -93,6 +121,7 @@ shared_work::awakened( context * ctx) noexcept {
     std::unique_lock< std::mutex > lk{ pool_.mtx };
     ctx->ready_link( pool_.ready);
     ++pool_.size;
+    pool_.added_by( this);
     pool_.wake_one();
     // As soon as the lock is released, another thread might resume the fiber. *ctx might even
     // be destroyed before this function returns.
@@ -186,16 +215,72 @@ shared_work::attach_thread_() noexcept {
     if ( ! member_) {
         member_ = true;
         ++pool_.members;
+        if ( nullptr != pool_.last) {
+            // this thread executes the remaining fibers, the other one can terminate
+            pool_.last->flag_ = true;
+            pool_.last->cnd_.notify_one();
+            pool_.last = nullptr;
+        }
     }
 }
 
 void
-shared_work::detach_thread_() noexcept {
+shared_work::detach_thread_( bool terminates) noexcept {
     std::unique_lock< std::mutex > lk{ pool_.mtx };
     if ( member_) {
         member_ = false;
-        --pool_.members;
+        if ( 0 == --pool_.members) {
+            pool_.last = this;
+        }
     }
+    if ( terminates || this != pool_.last) {
+        return;
+    }
+    // Another algorithm replaces this one and nobody else executes the fibers of the pool: the
+    // thread takes all of them along. This must be one step, because other threads notify the
+    // waiting fibers in the meantime. From now on make_ready() returns false for these fibers.
+    pool_.last = nullptr;
+    context * active_ctx = context::active();
+    while ( ! pool_.waiting.empty() ) {
+        context * ctx = & pool_.waiting.front();
+        pool_.waiting.pop_front();
+        active_ctx->attach( ctx);
+    }
+    while ( ! pool_.ready.empty() ) {
+        context * ctx = & pool_.ready.front();
+        pool_.ready.pop_front();
+        active_ctx->attach( ctx);
+        ctx->ready_link( pinned_);
+    }
+    pool_.size = 0;
+}
+
+bool
+shared_work::finished_() noexcept {
+    std::unique_lock< std::mutex > lk{ pool_.mtx };
+    if ( this != pool_.last) {
+        return true;
+    }
+    if ( ! pool_.ready.empty() || ! pool_.waiting.empty() ) {
+        return false;
+    }
+    // A thread that adds a fiber from now on has to execute it, see added_by().
+    pool_.last = nullptr;
+    return true;
+}
+
+void
+shared_work::suspended_( context * ctx) noexcept {
+    if ( ctx->is_context( type::pinned_context) || ctx->sleep_is_linked() ) {
+        // only this thread can resume its main fiber and wake a fiber at its deadline
+        return;
+    }
+    // The fiber does not belong to this thread any more. Otherwise it could not be resumed while
+    // this thread is busy, and a terminating thread would have to wait for it.
+    ctx->detach( & pool_);
+    std::unique_lock< std::mutex > lk{ pool_.mtx };
+    ctx->worker_link( pool_.waiting);
+    pool_.added_by( this);
 }
 
 }}}

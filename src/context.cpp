@@ -197,16 +197,25 @@ context::resume() noexcept {
 BOOST_NOINLINE
 void
 context::resume( detail::spinlock_lock & lk) noexcept {
+    BOOST_ASSERT( lk.owns_lock() );
     context * prev = this;
     // context_initializer::active_ will point to `this`
     // prev will point to previous active context
     std::swap( context_initializer::active_, prev);
+    // As soon as the spinlock is released, another thread might resume prev. lk is stored on
+    // the stack of prev, therefore only prev itself accesses it.
+    detail::spinlock * splk = lk.release();
     // pass pointer to the context that resumes `this`
-    std::move( c_).resume_with([prev,&lk](boost::context::fiber && c){
+    // Boost.Context might store the function in a std::function<>: libstdc++ does not allocate
+    // memory for two pointers, but for three
+    std::move( c_).resume_with([prev,splk](boost::context::fiber && c){
                 prev->c_ = std::move( c);
-                lk.unlock();
+                prev->get_scheduler()->suspended( prev);
+                splk->unlock();
                 return boost::context::fiber{};
             });
+    // the caller might lock it again
+    lk = detail::spinlock_lock{ * splk, std::defer_lock };
 }
 
 BOOST_NOINLINE
@@ -367,8 +376,10 @@ context::make_ready() noexcept {
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
     if ( nullptr == active_ctx) {
         // This thread does not execute fibers or it terminates and its scheduler has
-        // already been destroyed: *this belongs to another thread.
-        get_scheduler()->schedule_from_remote( this);
+        // already been destroyed: *this belongs to a pool or to another thread.
+        if ( nullptr == pool_ || ! pool_->make_ready( this) ) {
+            get_scheduler()->schedule_from_remote( this);
+        }
         return;
     }
 #endif
@@ -380,11 +391,16 @@ context::schedule( context * ctx) noexcept {
     //BOOST_ASSERT( nullptr != ctx);
     BOOST_ASSERT( this != ctx);
     BOOST_ASSERT( nullptr != get_scheduler() );
+    if ( nullptr != ctx->pool_ && ctx->pool_->make_ready( ctx) ) {
+        // another thread might already have resumed and destroyed ctx
+        return;
+    }
     BOOST_ASSERT( nullptr != ctx->get_scheduler() );
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
-    // The scheduler of a suspended context does not change: only its own thread detaches it,
-    // after it has been passed to scheduler::schedule(). A ready worker-context in a shared
-    // queue is attached to its new scheduler in pick_next() before it is resumed.
+    // The scheduler of a suspended context that does not belong to a pool does not change: only
+    // its own thread detaches it, after it has been passed to scheduler::schedule(). A ready
+    // worker-context in a shared queue is attached to its new scheduler in pick_next() before
+    // it is resumed.
     if ( scheduler_ == ctx->get_scheduler() ) {
         // local
         get_scheduler()->schedule( ctx);
@@ -478,6 +494,13 @@ void
 context::detach() noexcept {
     BOOST_ASSERT( context::active() != this);
     get_scheduler()->detach_worker_context( this);
+}
+
+void
+context::detach( algo::fiber_pool * pool) noexcept {
+    BOOST_ASSERT( nullptr != pool);
+    detach();
+    pool_ = pool;
 }
 
 void

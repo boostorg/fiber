@@ -37,6 +37,7 @@ namespace algo {
 
 // The ready worker fibers of all threads that use this algorithm are stored in one queue. A
 // fiber is resumed by the thread that takes it from the queue: it migrates between threads.
+// A fiber that waits does not belong to a thread, unless it waits with a deadline.
 //
 // WARNING: a function that uses a thread_local variable (or errno) before and after a call that
 // suspends the fiber might access the variable of the thread it has left. See 'Migrating fibers
@@ -49,7 +50,8 @@ private:
     struct pool;
 
     pool                                    &   pool_;
-    // main- and dispatcher-context of this thread, they never migrate
+    // Main- and dispatcher-context of this thread, they never migrate. If another algorithm
+    // replaces this one, then also the ready fibers that the last member takes along.
     queue_type                                  pinned_{};
     // count of shared fibers that this thread resumes before it is the turn of a pinned one
     std::size_t                                 round_{ 0 };
@@ -88,7 +90,11 @@ public:
 
     void attach_thread_() noexcept override;
 
-    void detach_thread_() noexcept override;
+    void detach_thread_( bool) noexcept override;
+
+    bool finished_() noexcept override;
+
+    void suspended_( context *) noexcept override;
 };
 
 }}}

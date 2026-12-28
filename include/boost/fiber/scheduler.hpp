@@ -53,6 +53,12 @@ public:
                     context, detail::ready_hook, & context::ready_hook_ >,
                 intrusive::constant_time_size< false >
             >                                               ready_queue_type;
+    typedef intrusive::list<
+                context,
+                intrusive::member_hook<
+                    context, detail::worker_hook, & context::worker_hook_ >,
+                intrusive::constant_time_size< false >
+            >                                               worker_queue_type;
 private:
     typedef intrusive::multiset<
                 context,
@@ -61,12 +67,6 @@ private:
                 intrusive::constant_time_size< false >,
                 intrusive::compare< timepoint_less >
             >                                               sleep_queue_type;
-    typedef intrusive::list<
-                context,
-                intrusive::member_hook<
-                    context, detail::worker_hook, & context::worker_hook_ >,
-                intrusive::constant_time_size< false >
-            >                                               worker_queue_type;
     typedef intrusive::slist<
                 context,
                 intrusive::member_hook<
@@ -126,9 +126,9 @@ private:
     // returns the next context selected by the algorithm
     context * pick_next_() noexcept;
 
-    // The thread terminates and has no fiber left. Ready fibers are not contained in
-    // worker_queue_ if the algorithm shares them with other threads.
-    bool finished_() const noexcept;
+    // The thread terminates and has no fiber left. The fibers that the algorithm shares with
+    // other threads are not contained in worker_queue_.
+    bool finished_() noexcept;
 
 public:
     scheduler(algo::algorithm::ptr_t algo) noexcept;
@@ -160,6 +160,12 @@ public:
 
     void suspend() noexcept;
     void suspend( detail::spinlock_lock &) noexcept;
+
+    // The context was suspended by a wait operation, but it can not be notified yet. Called by
+    // the context that was resumed instead.
+    void suspended( context * ctx) noexcept {
+        algo_->suspended_( ctx);
+    }
 
     bool has_ready_fibers() const noexcept;
 

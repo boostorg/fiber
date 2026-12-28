@@ -174,6 +174,10 @@ public:
 #endif
 private:
     scheduler                                       *   scheduler_{ nullptr };
+    // The pool to which *this was moved when it was suspended, nullptr if *this is running or if
+    // it has remained in its scheduler. It is written before *this can be notified, and after
+    // the last access of the thread that has notified *this.
+    algo::fiber_pool                                *   pool_{ nullptr };
     fss_data_t                                          fss_data_{};
     detail::sleep_hook                                  sleep_hook_{};
     waker                                               sleep_waker_{};
@@ -415,6 +419,10 @@ public:
     // owns *this, before it makes *this available to other threads. algorithm::pick_next() calls
     // context::active()->attach() in the thread that resumes the context next.
     void detach() noexcept;
+
+    // Moves a waiting worker-context to a pool: algorithm::suspended_() calls it in the thread
+    // that owns *this. The thread that notifies *this calls fiber_pool::make_ready().
+    void detach( algo::fiber_pool *) noexcept;
 
     // the context belongs to the scheduler of this thread till it is detached or destroyed
     void attach( context *) noexcept;

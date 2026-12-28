@@ -134,13 +134,14 @@ scheduler::pick_next_() noexcept {
     context * ctx = algo_->pick_next();
     if ( nullptr != ctx) {
         ctx->ready_ = false;
+        ctx->pool_ = nullptr;
     }
     return ctx;
 }
 
 bool
-scheduler::finished_() const noexcept {
-    return shutdown_ && worker_queue_.empty() && ! algo_->has_ready_fibers();
+scheduler::finished_() noexcept {
+    return shutdown_ && worker_queue_.empty() && algo_->finished_();
 }
 
 scheduler::scheduler(algo::algorithm::ptr_t algo) noexcept :
@@ -156,7 +157,7 @@ scheduler::~scheduler() {
     main_ctx_->release_fss_data_();
     // signal dispatcher-context termination
     shutdown_ = true;
-    algo_->detach_thread_();
+    algo_->detach_thread_( true);
     // resume pending fibers
     // by resuming dispatcher-context
     context::active()->suspend();
@@ -219,7 +220,7 @@ scheduler::dispatch() noexcept {
             // so that ready-queue never becomes empty
             ctx->resume( dispatcher_ctx_.get() );
             BOOST_ASSERT( context::active() == dispatcher_ctx_.get() );
-        } else if ( nullptr == next_algo_ && ! ( shutdown_ && worker_queue_.empty() ) ) {
+        } else if ( nullptr == next_algo_ && ! finished_() ) {
             // If another thread has taken the last fiber of a terminating thread, then nobody
             // would notify this thread any more.
             // no ready context, wait till signaled
@@ -420,10 +421,10 @@ scheduler::set_algo( algo::algorithm::ptr_t algo) noexcept {
         }
         algo->attach_context_( ctx);
     };
-    // The new algorithm is attached first. If both share the same fibers with other threads,
-    // the current one leaves them to the new one, otherwise the loop would never end.
+    // The new algorithm is attached first: if both share the same fibers with other threads,
+    // the current one leaves them to the new one.
     algo->attach_thread_();
-    algo_->detach_thread_();
+    algo_->detach_thread_( false);
     // move remaining context in current scheduler to new one
     // has_ready_fibers() does not report the dispatcher-context
     algo_in_use_ = true;
@@ -453,7 +454,7 @@ scheduler::set_algo( algo::algorithm::ptr_t algo) noexcept {
     algo_ = std::move( algo);
 #endif
     if ( shutdown_) {
-        algo_->detach_thread_();
+        algo_->detach_thread_( true);
     }
 }
 
