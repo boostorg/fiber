@@ -12,6 +12,7 @@
 #include <map>
 #include <mutex>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 #include <boost/test/unit_test.hpp>
@@ -434,6 +435,84 @@ void test_recursive_timed_mutex() {
     boost::fibers::fiber( boost::fibers::launch::post, & do_test_recursive_timed_mutex).join();
 }
 
+// if the time has already passed, the functions behave like try_lock()
+template< typename M >
+void test_try_lock_until_expired() {
+    M mtx;
+    BOOST_CHECK( mtx.try_lock_for( ms(0) ) );
+    mtx.unlock();
+    BOOST_CHECK( mtx.try_lock_until( std::chrono::steady_clock::now() - ms(1) ) );
+    mtx.unlock();
+    BOOST_CHECK( mtx.try_lock_until( std::chrono::system_clock::now() - ms(1) ) );
+    // the mutex is locked
+    boost::fibers::fiber(
+        boost::fibers::launch::post,
+        [&mtx](){ BOOST_CHECK( ! mtx.try_lock_for( ms(0) ) ); }).join();
+    mtx.unlock();
+}
+
+// unlock() wakes a fiber in time, but it is resumed after its deadline. The other fiber
+// must not wait for ever, although nobody owns the mutex.
+template< typename M >
+void test_unlock_before_timeout() {
+    M mtx;
+    int waiting = 0;
+    bool timed_locked = false;
+    bool locked = false;
+    mtx.lock();
+    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + ms(100);
+    boost::fibers::fiber f1(
+        boost::fibers::launch::post,
+        [&mtx,&waiting,&timed_locked,deadline](){
+            ++waiting;
+            timed_locked = mtx.try_lock_until( deadline);
+            if ( timed_locked) {
+                mtx.unlock();
+            }
+        });
+    boost::fibers::fiber f2(
+        boost::fibers::launch::post,
+        [&mtx,&waiting,&locked](){
+            ++waiting;
+            mtx.lock();
+            locked = true;
+            mtx.unlock();
+        });
+    while ( 2 > waiting) {
+        boost::this_fiber::yield();
+    }
+    mtx.unlock();
+    std::this_thread::sleep_until( deadline + ms(1) );
+    for ( int i = 0; i < 10 && ! locked; ++i) {
+        boost::this_fiber::yield();
+    }
+    BOOST_CHECK( locked);
+    BOOST_CHECK( timed_locked);
+    // wakes the other fiber if the test has failed
+    mtx.lock();
+    mtx.unlock();
+    f1.join();
+    f2.join();
+}
+
+void test_timed_mutex_deadlock() {
+    boost::fibers::timed_mutex mtx;
+    mtx.lock();
+    for ( int i = 0; i < 2; ++i) {
+        bool thrown = false;
+        try {
+            const bool locked = 0 == i
+                ? mtx.try_lock_for( ms(10) )
+                : mtx.try_lock_until( std::chrono::steady_clock::now() + ms(10) );
+            BOOST_CHECK( ! locked);
+        } catch ( boost::fibers::lock_error const& e) {
+            thrown = static_cast< int >( std::errc::resource_deadlock_would_occur) == e.code().value();
+        }
+        BOOST_CHECK( thrown);
+    }
+    mtx.unlock();
+}
+
 boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     boost::unit_test::test_suite * test =
         BOOST_TEST_SUITE("Boost.Fiber: mutex test suite");
@@ -442,6 +521,11 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_recursive_mutex) );
     test->add( BOOST_TEST_CASE( & test_timed_mutex) );
     test->add( BOOST_TEST_CASE( & test_recursive_timed_mutex) );
+    test->add( BOOST_TEST_CASE( & test_try_lock_until_expired< boost::fibers::timed_mutex >) );
+    test->add( BOOST_TEST_CASE( & test_try_lock_until_expired< boost::fibers::recursive_timed_mutex >) );
+    test->add( BOOST_TEST_CASE( & test_unlock_before_timeout< boost::fibers::timed_mutex >) );
+    test->add( BOOST_TEST_CASE( & test_unlock_before_timeout< boost::fibers::recursive_timed_mutex >) );
+    test->add( BOOST_TEST_CASE( & test_timed_mutex_deadlock) );
 
 	return test;
 }

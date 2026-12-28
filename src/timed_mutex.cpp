@@ -20,13 +20,17 @@ namespace boost {
 namespace fibers {
 
 bool
-timed_mutex::try_lock_until_( std::chrono::steady_clock::time_point const& timeout_time) noexcept {
+timed_mutex::try_lock_until_( std::chrono::steady_clock::time_point const& timeout_time) {
     while ( true) {
-        if ( std::chrono::steady_clock::now() > timeout_time) {
-            return false;
-        }
         context * active_ctx = context::active();
         detail::spinlock_lock lk{ wait_queue_splk_ };
+        if ( BOOST_UNLIKELY( active_ctx == owner_) ) {
+            throw lock_error{
+                    std::make_error_code( std::errc::resource_deadlock_would_occur),
+                    "boost fiber: a deadlock is detected" };
+        }
+        // Do not check the clock before: unlock() might have notified this fiber in
+        // time. If it did not take the lock, no other waiting fiber would get it.
         if ( nullptr == owner_) {
             owner_ = active_ctx;
             return true;

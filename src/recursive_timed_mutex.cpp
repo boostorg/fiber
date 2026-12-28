@@ -22,9 +22,6 @@ namespace fibers {
 bool
 recursive_timed_mutex::try_lock_until_( std::chrono::steady_clock::time_point const& timeout_time) noexcept {
     while ( true) {
-        if ( std::chrono::steady_clock::now() > timeout_time) {
-            return false;
-        }
         context * active_ctx = context::active();
         // store this fiber in order to be notified later
         detail::spinlock_lock lk{ wait_queue_splk_ };
@@ -32,6 +29,8 @@ recursive_timed_mutex::try_lock_until_( std::chrono::steady_clock::time_point co
             ++count_;
             return true;
         }
+        // Do not check the clock before: unlock() might have notified this fiber in
+        // time. If it did not take the lock, no other waiting fiber would get it.
         if ( nullptr == owner_) {
             owner_ = active_ctx;
             count_ = 1;

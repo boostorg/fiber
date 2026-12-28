@@ -40,7 +40,7 @@ private:
     wait_queue                  wait_queue_{};
     context                 *   owner_{ nullptr };
 
-    bool try_lock_until_( std::chrono::steady_clock::time_point const& timeout_time) noexcept;
+    bool try_lock_until_( std::chrono::steady_clock::time_point const& timeout_time);
 
 public:
     timed_mutex() = default;
