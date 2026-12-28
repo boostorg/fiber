@@ -15,8 +15,9 @@
 
 #if BOOST_OS_MACOS
 #include <Availability.h>
+// macOS 14.4, a SDK that is older does not define MAC_OS_VERSION_14_4
 #define BOOST_OS_SYNC_WAIT_ON_ADDRESS_AVAILABLE \
-    __MAC_OS_X_VERSION_MIN_REQUIRED >= MAC_OS_VERSION_14_4
+    __MAC_OS_X_VERSION_MIN_REQUIRED >= 140400
 #endif
 
 #ifdef BOOST_FIBERS_DECL

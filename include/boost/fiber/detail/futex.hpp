@@ -12,15 +12,16 @@
 
 #include <boost/fiber/detail/config.hpp>
 
-#ifndef SYS_futex
-#define SYS_futex SYS_futex_time64
-#endif
-
 #if BOOST_OS_LINUX
 extern "C" {
 #include <linux/futex.h>
 #include <sys/syscall.h>
 }
+#include <unistd.h>
+// 32-bit architectures that do not support a 32-bit time_t, for instance riscv32
+#ifndef SYS_futex
+#define SYS_futex SYS_futex_time64
+#endif
 #elif BOOST_OS_BSD_OPEN
 extern "C" {
 #include <sys/futex.h>
@@ -88,7 +89,7 @@ int futex_wait( std::atomic< std::int32_t > * addr, std::int32_t x) {
                                   OS_SYNC_WAIT_ON_ADDRESS_NONE) ? 0 : -1;
 }
 #else
-# warn "no futex support on this platform"
+# error "futex not supported on this platform"
 #endif
 
 }}}
