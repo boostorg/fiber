@@ -129,6 +129,7 @@
 [def __barrier__ [class_link barrier]]
 [def __cc__ [@http://www.boost.org/doc/libs/release/libs/context/doc/html/context/cc.html ['call/cc]]]
 [def __condition__ [class_link condition_variable]]
+[def __econtext__ ['execution context]]
 [def __fcontext__ `fcontext_t`]
 [def __fiber__ [class_link fiber]]
 [def __fiber_error__ `fiber_error`]
@@ -166,7 +167,7 @@
 [def __no_state__ `future_errc::no_state`]
 [def __broken_promise__ `future_errc::broken_promise`]
 [def __already_retrieved__ `future_errc::future_already_retrieved`]
-[def __already_satisfied__ `future_errc::future_already_satisfied`]
+[def __already_satisfied__ `future_errc::promise_already_satisfied`]
 
 [def __algo__ [class_link algorithm]]
 [def __algo_awakened__ [member_link algorithm..awakened]]

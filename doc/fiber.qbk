@@ -30,13 +30,12 @@
         template< typename PROPS >
         struct algorithm_with_properties;
         class round_robin;
-        class shared_round_robin;
 
         }}
 
         namespace this_fiber {
 
-        fibers::id get_id() noexcept;
+        fibers::fiber::id get_id() noexcept;
         void yield();
         template< typename Clock, typename Duration >
         void sleep_until( std::chrono::time_point< Clock, Duration > const& abs_time)
@@ -120,6 +119,11 @@ The same applies if the main fiber calls `std::exit()`. If another fiber calls
 thread. They are not resumed, and the objects on their stacks are not destroyed.
 The implementations __ucontext__ and __winfib__ of __boost_context__ do not
 support `std::exit()` in a fiber other than the main fiber.
+
+[note The thread waits for its detached fibers while it destroys its objects
+with thread storage duration. A `thread_local` object that was constructed after
+the first use of __boost_fiber__ in this thread has already been destroyed. A
+fiber that uses such an object must be joined.]
 
 [heading Joining]
 
@@ -227,16 +231,16 @@ be entered when the fiber scheduler has a chance to resume it later.]]
             fiber( ``[link class_launch `launch`]``, __allocator_arg_t__, StackAllocator &&, Fn &&, Args && ...);
 
             template< typename Fn, typename ... Args >
-            fiber( ``[class_link fiber_properties]`` *, Fn &&, Args && ...);
+            fiber( ``[link class_fiber_properties `fiber_properties`]`` *, Fn &&, Args && ...);
 
             template< typename Fn, typename ... Args >
-            fiber( ``[link class_launch `launch`]``, ``[class_link fiber_properties]`` *, Fn &&, Args && ...);
+            fiber( ``[link class_launch `launch`]``, ``[link class_fiber_properties `fiber_properties`]`` *, Fn &&, Args && ...);
 
             template< typename __StackAllocator__, typename Fn, typename ... Args >
-            fiber( ``[class_link fiber_properties]`` *, __allocator_arg_t__, StackAllocator &&, Fn &&, Args && ...);
+            fiber( ``[link class_fiber_properties `fiber_properties`]`` *, __allocator_arg_t__, StackAllocator &&, Fn &&, Args && ...);
 
             template< typename __StackAllocator__, typename Fn, typename ... Args >
-            fiber( ``[link class_launch `launch`]``, ``[class_link fiber_properties]`` *, __allocator_arg_t__, StackAllocator &&, Fn &&, Args && ...);
+            fiber( ``[link class_launch `launch`]``, ``[link class_fiber_properties `fiber_properties`]`` *, __allocator_arg_t__, StackAllocator &&, Fn &&, Args && ...);
 
             ~fiber();
 
@@ -303,18 +307,18 @@ be entered when the fiber scheduler has a chance to resume it later.]]
                Fn && fn, Args && ... args);
 
         template< typename Fn, typename ... Args >
-        fiber( ``[class_link fiber_properties]`` * properties, Fn && fn, Args && ... args);
+        fiber( ``[link class_fiber_properties `fiber_properties`]`` * properties, Fn && fn, Args && ... args);
 
         template< typename Fn, typename ... Args >
-        fiber( ``[link class_launch `launch`]`` policy, ``[class_link fiber_properties]`` * properties,
+        fiber( ``[link class_launch `launch`]`` policy, ``[link class_fiber_properties `fiber_properties`]`` * properties,
                Fn && fn, Args && ... args);
 
         template< typename __StackAllocator__, typename Fn, typename ... Args >
-        fiber( ``[class_link fiber_properties]`` * properties, __allocator_arg_t__, StackAllocator && salloc,
+        fiber( ``[link class_fiber_properties `fiber_properties`]`` * properties, __allocator_arg_t__, StackAllocator && salloc,
                Fn && fn, Args && ... args);
 
         template< typename __StackAllocator__, typename Fn, typename ... Args >
-        fiber( ``[link class_launch `launch`]`` policy, ``[class_link fiber_properties]`` * properties,
+        fiber( ``[link class_launch `launch`]`` policy, ``[link class_fiber_properties `fiber_properties`]`` * properties,
                __allocator_arg_t__, StackAllocator && salloc, Fn && fn, Args && ... args);
 
 [variablelist
@@ -508,8 +512,9 @@ are replaced too, and references to the former properties become invalid.]]
 
 [variablelist
 [[Effects:] [Directs __boost_fiber__ to use the scheduling algorithm given by `algo` for all fibers in
-the current thread. Initialize the main fiber of the current to use stack allocator given by
-`salloc` unless it was already initialized.]]
+the current thread. The stack of the dispatcher fiber, which __boost_fiber__ creates implicitly for
+each thread, is allocated by `salloc` unless the thread was already initialized. The main fiber uses
+the stack of the thread.]]
 [[Note:] [`initialize_thread` provides the same functionality as `use_scheduling_algorithm`,
 while additionally allowing the stack allocator to be specified and the scheduling algorithm object to be supplied directly.]]
 [[Returns:] [`true` if the current thread was initialized by this call, `false` if it had already been initialized.]]

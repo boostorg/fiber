@@ -75,13 +75,13 @@ once allocated, this stack is just as efficient to use as __fixedsize_stack__.]
 [note The appended `guard page` is [*not] mapped to physical memory, only
 virtual addresses are used.]
 
-        #include <boost/fiber/protected_fixedsize.hpp>
+        #include <boost/fiber/protected_fixedsize_stack.hpp>
 
         namespace boost {
         namespace fibers {
 
-        struct protected_fixedsize {
-            protected_fixesize(std::size_t size = traits_type::default_size());
+        struct protected_fixedsize_stack {
+            protected_fixedsize_stack(std::size_t size = traits_type::default_size());
 
             stack_context allocate();
 
@@ -90,7 +90,7 @@ virtual addresses are used.]
 
         }}
 
-[member_heading protected_fixedsize..allocate]
+[member_heading protected_fixedsize_stack..allocate]
 
         stack_context allocate();
 
@@ -103,7 +103,7 @@ on the architecture (the stack grows downwards/upwards) the stored address is
 the highest/lowest address of the stack.]]
 ]
 
-[member_heading protected_fixesize..deallocate]
+[member_heading protected_fixedsize_stack..deallocate]
 
         void deallocate( stack_context & sctx);
 
@@ -137,7 +137,7 @@ end of each stack. The memory is managed internally by
 
         }}
 
-[hding pooled_fixedsize..Constructor]
+[hding pooled_fixedsize_stack..Constructor]
 
         pooled_fixedsize_stack(std::size_t stack_size, std::size_t next_size, std::size_t max_size);
 
@@ -153,7 +153,7 @@ memory. The third argument `max_size` controls how much memory might be
 allocated for stacks [mdash] a value of zero means no upper limit.]]
 ]
 
-[member_heading pooled_fixedsize..allocate]
+[member_heading pooled_fixedsize_stack..allocate]
 
         stack_context allocate();
 
@@ -165,7 +165,7 @@ stack grows downwards/upwards) the stored address is the highest/lowest
 address of the stack.]]
 ]
 
-[member_heading pooled_fixesize..deallocate]
+[member_heading pooled_fixedsize_stack..deallocate]
 
         void deallocate( stack_context & sctx);
 
@@ -187,7 +187,7 @@ In contrast to __pfixedsize_stack__ it does not append a guard page at the
 end of each stack. The memory is simply managed by `std::malloc()` and
 `std::free()`.
 
-        #include <boost/context/fixedsize_stack.hpp>
+        #include <boost/fiber/fixedsize_stack.hpp>
 
         namespace boost {
         namespace fibers {
@@ -202,7 +202,7 @@ end of each stack. The memory is simply managed by `std::malloc()` and
 
         }}
 
-[member_heading fixedsize..allocate]
+[member_heading fixedsize_stack..allocate]
 
         stack_context allocate();
 
@@ -215,7 +215,7 @@ stack grows downwards/upwards) the stored address is the highest/lowest
 address of the stack.]]
 ]
 
-[member_heading fixesize..deallocate]
+[member_heading fixedsize_stack..deallocate]
 
         void deallocate( stack_context & sctx);
 
@@ -260,7 +260,7 @@ and applying BOOST_USE_SEGMENTED_STACKS at b2/bjam command line.]
 
         }}
 
-[member_heading segmented..allocate]
+[member_heading segmented_stack..allocate]
 
         stack_context allocate();
 
@@ -273,7 +273,7 @@ stack grows downwards/upwards) the stored address is the highest/lowest
 address of the stack.]]
 ]
 
-[member_heading segmented..deallocate]
+[member_heading segmented_stack..deallocate]
 
         void deallocate( stack_context & sctx);
 

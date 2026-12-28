@@ -316,7 +316,7 @@ A custom scheduler that depends on a custom properties class `PROPS` should be
 derived from `algorithm_with_properties<PROPS>`. `PROPS` should be
 derived from [class_link fiber_properties].
 
-        #include <boost/fiber/algorithm.hpp>
+        #include <boost/fiber/algo/algorithm.hpp>
 
         namespace boost {
         namespace fibers {
@@ -447,18 +447,18 @@ with fiber `f`.]]
 While you are free to treat `context*` as an opaque token, certain
 `context` members may be useful to a custom scheduler implementation.
 
-[#ready_queue_t]
+[#ready_queue_type]
 Of particular note is the fact that `context` contains a hook to participate
 in a [@http://www.boost.org/doc/libs/release/doc/html/intrusive/list.html
 `boost::intrusive::list`] [^typedef][,]ed as
-`boost::fibers::scheduler::ready_queue_t`. This hook is reserved for use by
+`boost::fibers::scheduler::ready_queue_type`. This hook is reserved for use by
 [class_link algorithm] implementations. (For instance, [class_link
-round_robin] contains a `ready_queue_t` instance to manage its ready fibers.)
+round_robin] contains a `ready_queue_type` instance to manage its ready fibers.)
 See [member_link context..ready_is_linked], [member_link context..ready_link],
 [member_link context..ready_unlink].
 
 Your `algorithm` implementation may use any container you desire to
-manage passed `context` instances. `ready_queue_t` avoids some of the overhead
+manage passed `context` instances. `ready_queue_type` avoids some of the overhead
 of typical STL containers.
 
         #include <boost/fiber/context.hpp>
@@ -487,22 +487,15 @@ of typical STL containers.
 
             bool is_context( type) const noexcept;
 
-            bool is_terminated() const noexcept;
-
             bool ready_is_linked() const noexcept;
             bool remote_ready_is_linked() const noexcept;
-            bool wait_is_linked() const noexcept;
 
             template< typename List >
             void ready_link( List &) noexcept;
             template< typename List >
             void remote_ready_link( List &) noexcept;
-            template< typename List >
-            void wait_link( List &) noexcept;
 
             void ready_unlink() noexcept;
-            void remote_ready_unlink() noexcept;
-            void wait_unlink() noexcept;
 
             void suspend() noexcept;
             void schedule( context *) noexcept;
@@ -551,17 +544,6 @@ fiber is an implementation detail of the fiber manager.
 fiber.]]
 ]
 
-[member_heading context..is_terminated]
-
-        bool is_terminated() const noexcept;
-
-[variablelist
-[[Returns:] [`true` if `*this` is no longer a valid context.]]
-[[Throws:] [Nothing]]
-[[Note:] [The `context` has returned from its fiber-function and is
-no longer considered a valid context.]]
-]
-
 [member_heading context..ready_is_linked]
 
         bool ready_is_linked() const noexcept;
@@ -589,19 +571,6 @@ fiber manager protects an [class_link algorithm] implementation from
 cross-thread [member_link algorithm..awakened] calls.]]
 ]
 
-[member_heading context..wait_is_linked]
-
-        bool wait_is_linked() const noexcept;
-
-[variablelist
-[[Returns:] [`true` if `*this` is stored in the wait-queue of some
-synchronization object.]]
-[[Throws:] [Nothing]]
-[[Note:] [The `context` of a fiber waiting on a synchronization object (e.g.
-`mutex`, `condition_variable` etc.) is stored in the wait-queue of that
-synchronization object.]]
-]
-
 [member_heading context..ready_link]
 
         template< typename List >
@@ -612,7 +581,7 @@ synchronization object.]]
 [[Throws:] [Nothing]]
 [[Note:] [Argument `lst` must be a doubly-linked list from
 __boost_intrusive__, e.g. an instance of
-`boost::fibers::scheduler::ready_queue_t`. Specifically, it must be a
+`boost::fibers::scheduler::ready_queue_type`. Specifically, it must be a
 [@http://www.boost.org/doc/libs/release/doc/html/intrusive/list.html
 `boost::intrusive::list`] compatible with the `list_member_hook` stored in the
 `context` object.]]
@@ -626,19 +595,7 @@ __boost_intrusive__, e.g. an instance of
 [variablelist
 [[Effects:] [Stores `*this` in remote-ready-queue `lst`.]]
 [[Throws:] [Nothing]]
-[[Note:] [Argument `lst` must be a doubly-linked list from
-__boost_intrusive__.]]
-]
-
-[member_heading context..wait_link]
-
-        template< typename List >
-        void wait_link( List & lst) noexcept;
-
-[variablelist
-[[Effects:] [Stores `*this` in wait-queue `lst`.]]
-[[Throws:] [Nothing]]
-[[Note:] [Argument `lst` must be a doubly-linked list from
+[[Note:] [Argument `lst` must be a singly-linked list from
 __boost_intrusive__.]]
 ]
 
@@ -649,24 +606,6 @@ __boost_intrusive__.]]
 [variablelist
 [[Effects:] [Removes `*this` from ready-queue: undoes the effect of
 [member_link context..ready_link].]]
-[[Throws:] [Nothing]]
-]
-
-[member_heading context..remote_ready_unlink]
-
-        void remote_ready_unlink() noexcept;
-
-[variablelist
-[[Effects:] [Removes `*this` from remote-ready-queue.]]
-[[Throws:] [Nothing]]
-]
-
-[member_heading context..wait_unlink]
-
-        void wait_unlink() noexcept;
-
-[variablelist
-[[Effects:] [Removes `*this` from wait-queue.]]
 [[Throws:] [Nothing]]
 ]
 

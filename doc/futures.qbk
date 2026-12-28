@@ -60,9 +60,7 @@ exception, that is stored in the future in place of the return value.
 
         fi.wait(); // wait for it to finish
 
-        assert(fi.is_ready());
-        assert(fi.has_value());
-        assert(!fi.has_exception());
+        assert(!fi.get_exception_ptr());
         assert(fi.get()==42);
 
 A __promise__ is a bit more low level: it just provides explicit functions to
@@ -75,9 +73,8 @@ be used where the value might come from more than one possible source.
 
         pi.set_value(42);
 
-        assert(fi.is_ready());
-        assert(fi.has_value());
-        assert(!fi.has_exception());
+        assert(fi.wait_for(std::chrono::seconds(0))==boost::fibers::future_status::ready);
+        assert(!fi.get_exception_ptr());
         assert(fi.get()==42);
 
 

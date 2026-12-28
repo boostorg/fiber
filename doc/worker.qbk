@@ -37,18 +37,26 @@ might wait on a __condition__. For a gracefully shutdown __condition__ is
 signalled and the ["main] fiber returns. The scheduler gets destructed if all
 fibers of the worker thread have been terminated.
 
+        bool terminate = false;
         boost::fibers::mutex mtx;
-        boost::fibers::condition_variable_any cv;
+        boost::fibers::condition_variable cv;
         auto worker = std::thread(
-                [&mtx,&cv]{
-                    mtx.lock();
+                [&terminate,&mtx,&cv]{
+                    std::unique_lock<boost::fibers::mutex> lk{mtx};
                     // suspend till signalled
-                    cv.wait(mtx);
-                    mtx.unlock();
+                    cv.wait(lk,[&terminate]{ return terminate; });
                 });
         // signal termination
+        {
+            std::unique_lock<boost::fibers::mutex> lk{mtx};
+            terminate = true;
+        }
         cv.notify_all();
         worker.join();
+
+The variable `terminate` is required: a __condition__ does not store a
+notification. If the worker thread is not waiting yet, it would miss the
+notification and wait forever.
 
 
 [heading Processing tasks]

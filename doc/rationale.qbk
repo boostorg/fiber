@@ -9,7 +9,7 @@
 
 [heading preprocessor defines]
 
-[table preopcessor defines
+[table preprocessor defines
     [[] []]
     [
         [BOOST_FIBERS_NO_ATOMICS]
@@ -17,19 +17,21 @@
     ]
     [
         [BOOST_FIBERS_SPINLOCK_STD_MUTEX]
-        [use `std::mutex` as spinlock instead of default `XCHG`-sinlock with backoff]
+        [use `std::mutex` as spinlock instead of default `XCHG`-spinlock with backoff]
     ]
     [
-        [BOOST_FIBERS_SPIN_BACKOFF]
-        [limit determines when to used `std::this_thread::yield()` instead of
-        mnemonic `pause/yield` during busy wait (applies on to `XCHG`-spinlock)]
+        [BOOST_FIBERS_SPIN_BEFORE_SLEEP0, BOOST_FIBERS_SPIN_BEFORE_YIELD]
+        [limits determine when to use `std::this_thread::sleep_for( 0us)` and
+        `std::this_thread::yield()` instead of mnemonic `pause/yield` during busy
+        wait]
     ]
     [
-        [BOOST_FIBERS_SINGLE_CORE]
-        [always call `std::this_thread::yield()` without backoff during busy wait
-        (applies on to `XCHG`-spinlock)]
+        [BOOST_FIBERS_SPIN_SINGLE_CORE]
+        [always call `std::this_thread::yield()` without backoff during busy wait]
     ]
 ]
+
+See also [link tuning Tuning].
 
 
 [heading distinction between coroutines and fibers]
