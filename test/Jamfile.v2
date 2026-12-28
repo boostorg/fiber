@@ -1840,7 +1840,7 @@ test-suite minimal :
 test-suite extra :
     extra-asm extra-inline-asm extra-native ;
 
-explicit minmal ;
+explicit minimal ;
 explicit extra ;
 
 test-suite full :
