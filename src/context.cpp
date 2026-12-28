@@ -100,7 +100,12 @@ struct context_initializer {
     void deinitialize()
     {
         context * main_ctx = active_;
-        BOOST_ASSERT( main_ctx->is_context( type::main_context) );
+        if ( BOOST_UNLIKELY( ! main_ctx->is_context( type::main_context) ) ) {
+            // A fiber has called std::exit(), which never returns. Therefore neither the main
+            // fiber nor any other fiber of this thread can be resumed. The process ends, the
+            // scheduler is not destroyed.
+            return;
+        }
         scheduler * sched = main_ctx->get_scheduler();
         delete sched;
         intrusive_ptr_release( main_ctx);

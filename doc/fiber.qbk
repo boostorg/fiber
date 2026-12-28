@@ -115,6 +115,12 @@ synchronization synchronization objects] provided by the library.
 If a detached fiber is still running when the thread[s] main fiber terminates,
 the thread will not shut down.
 
+The same applies if the main fiber calls `std::exit()`. If another fiber calls
+`std::exit()`, the process ends without waiting for the other fibers of this
+thread. They are not resumed, and the objects on their stacks are not destroyed.
+The implementations __ucontext__ and __winfib__ of __boost_context__ do not
+support `std::exit()` in a fiber other than the main fiber.
+
 [heading Joining]
 
 In order to wait for a fiber to finish, the __join__ member function of the

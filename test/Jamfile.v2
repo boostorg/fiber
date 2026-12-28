@@ -631,6 +631,25 @@ test-suite asm :
                cxx11_variadic_templates ]
     : test_thread_end_asm ]
 
+[ run test_exit.cpp :
+    : :
+    <context-impl>fcontext
+    [ requires cxx11_auto_declarations
+               cxx11_constexpr
+               cxx11_defaulted_functions
+               cxx11_final
+               cxx11_hdr_mutex
+               cxx11_hdr_thread
+               cxx11_hdr_tuple
+               cxx11_lambdas
+               cxx11_noexcept
+               cxx11_nullptr
+               cxx11_rvalue_references
+               cxx11_template_aliases
+               cxx11_thread_local
+               cxx11_variadic_templates ]
+    : test_exit_asm ]
+
 [ run test_spinlock.cpp :
     : :
     <context-impl>fcontext
@@ -873,7 +892,14 @@ test-suite inline-asm :
     <context-impl>inline-asm
     $(only-when-inline-asm-is-supported)
     $(inline-asm-cxx11-requires)
-    : test_thread_end_inline_asm ] ;
+    : test_thread_end_inline_asm ]
+
+[ run test_exit.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_exit_inline_asm ] ;
 
 
 # tests using native API
