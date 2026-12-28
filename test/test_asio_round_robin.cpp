@@ -577,6 +577,40 @@ void test_handler_try_lock() {
     check_try_lock< boost::fibers::recursive_timed_mutex >();
 }
 
+// A completion handler replaces the scheduler that executes it. busy: a fiber is always
+// ready, then the scheduler polls the io_context instead of waiting for a completion handler.
+void check_handler_replaces_scheduler( bool busy) {
+    bool replaced = false;
+    bool resumed = false;
+    run([&,busy]( asio::io_context & io_ctx){
+        boost::fibers::fiber f( boost::fibers::launch::post, [&replaced,busy](){
+            while ( busy && ! replaced) {
+                boost::this_fiber::yield();
+            }
+        });
+        asio::post( io_ctx, [&replaced](){
+            boost::fibers::use_scheduling_algorithm< boost::fibers::algo::round_robin >();
+            replaced = true;
+        });
+        while ( ! replaced) {
+            boost::this_fiber::sleep_for( ms( 1) );
+        }
+        f.join();
+        // the former scheduler has been destroyed, the next one can drive the same io_context
+        boost::this_fiber::sleep_for( ms( 1) );
+        boost::fibers::use_scheduling_algorithm< round_robin >(
+                io_context_ptr( & io_ctx, []( asio::io_context *){}) );
+        asio::post( io_ctx, use_fiber);
+        resumed = true;
+    });
+    BOOST_CHECK( resumed);
+}
+
+void test_handler_replaces_scheduler() {
+    check_handler_replaces_scheduler( false);
+    check_handler_replaces_scheduler( true);
+}
+
 boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     boost::unit_test::test_suite * test =
         BOOST_TEST_SUITE("Boost.Fiber: asio round_robin test suite");
@@ -603,6 +637,7 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_handler_promise) );
     test->add( BOOST_TEST_CASE( & test_handler_locked_channel) );
     test->add( BOOST_TEST_CASE( & test_handler_try_lock) );
+    test->add( BOOST_TEST_CASE( & test_handler_replaces_scheduler) );
 
     return test;
 }

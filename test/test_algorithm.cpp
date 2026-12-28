@@ -9,14 +9,17 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <new>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <typeinfo>
+#include <utility>
 #include <vector>
 
+#include <boost/config.hpp>
 #include <boost/test/unit_test.hpp>
 
 #include <boost/fiber/all.hpp>
@@ -343,6 +346,103 @@ void test_replaced_properties() {
     BOOST_CHECK( bad_cast);
 }
 
+// Drives an event-loop: the dispatcher-context executes a completion handler, either while it
+// looks for the next fiber or while it waits.
+class event_loop : public boost::fibers::algo::round_robin {
+public:
+    typedef std::function< void() >     handler_type;
+
+private:
+    handler_type    pick_handler_;
+    handler_type    suspend_handler_;
+    bool        &   destroyed_;
+
+    // the algorithm must not be destroyed while the handler is executed
+    void run_( handler_type & handler) {
+        bool & destroyed = destroyed_;
+        handler_type fn;
+        fn.swap( handler);
+        fn();
+        BOOST_REQUIRE( ! destroyed);
+    }
+
+public:
+    event_loop( handler_type pick_handler, handler_type suspend_handler, bool & destroyed) :
+        pick_handler_( pick_handler),
+        suspend_handler_( suspend_handler),
+        destroyed_( destroyed) {
+    }
+
+    // not inlined: gcc emits false array-bounds warnings if algo::round_robin
+    // is used by the same translation unit
+    BOOST_NOINLINE ~event_loop() {
+        destroyed_ = true;
+    }
+
+    boost::fibers::context * pick_next() noexcept override {
+        if ( pick_handler_ && boost::fibers::context::active()->is_context(
+                    boost::fibers::type::dispatcher_context) ) {
+            run_( pick_handler_);
+        }
+        return boost::fibers::algo::round_robin::pick_next();
+    }
+
+    void suspend_until( std::chrono::steady_clock::time_point const& time_point) noexcept override {
+        if ( suspend_handler_) {
+            run_( suspend_handler_);
+        } else {
+            boost::fibers::algo::round_robin::suspend_until( time_point);
+        }
+    }
+};
+
+// a completion handler replaces the algorithm that executes it
+void check_replaced_by_handler( event_loop::handler_type pick_handler,
+                                event_loop::handler_type suspend_handler) {
+    bool destroyed = false;
+    bool destroyed_in_time = false;
+    int resumed = 0;
+    run([&](){
+        boost::fibers::use_scheduling_algorithm< event_loop >( pick_handler, suspend_handler, destroyed);
+        // the main fiber and two other fibers have to be resumed by the new algorithm
+        std::vector< boost::fibers::fiber > fibers;
+        for ( int i = 0; i < 2; ++i) {
+            fibers.emplace_back( boost::fibers::launch::post, [&resumed](){
+                for ( int j = 0; j < 3; ++j) {
+                    boost::this_fiber::yield();
+                    boost::this_fiber::sleep_for( std::chrono::milliseconds( 1) );
+                }
+                ++resumed;
+            });
+        }
+        for ( boost::fibers::fiber & f : fibers) {
+            f.join();
+        }
+        destroyed_in_time = destroyed;
+    });
+    BOOST_CHECK( destroyed_in_time);
+    BOOST_CHECK_EQUAL( 2, resumed);
+}
+
+void replace_algorithm() {
+    boost::fibers::use_scheduling_algorithm< boost::fibers::algo::round_robin >();
+}
+
+// the dispatcher-context is suspended until the fiber waits or terminates
+void replace_algorithm_dispatch() {
+    boost::fibers::fiber( boost::fibers::launch::dispatch, [](){
+        replace_algorithm();
+        boost::this_fiber::sleep_for( std::chrono::milliseconds( 1) );
+    }).detach();
+}
+
+void test_replaced_by_handler() {
+    check_replaced_by_handler( event_loop::handler_type(), replace_algorithm);
+    check_replaced_by_handler( replace_algorithm, event_loop::handler_type() );
+    check_replaced_by_handler( event_loop::handler_type(), replace_algorithm_dispatch);
+    check_replaced_by_handler( replace_algorithm_dispatch, event_loop::handler_type() );
+}
+
 boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     boost::unit_test::test_suite * test =
         BOOST_TEST_SUITE("Boost.Fiber: scheduling algorithm test suite");
@@ -355,6 +455,7 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_properties_are_destroyed) );
     test->add( BOOST_TEST_CASE( & test_replaced_algorithm) );
     test->add( BOOST_TEST_CASE( & test_replaced_properties) );
+    test->add( BOOST_TEST_CASE( & test_replaced_by_handler) );
 
     return test;
 }

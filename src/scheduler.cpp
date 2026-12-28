@@ -168,6 +168,10 @@ boost::context::fiber
 scheduler::dispatch() noexcept {
     BOOST_ASSERT( context::active() == dispatcher_ctx_);
     for (;;) {
+        while ( nullptr != next_algo_) {
+            // a completion handler has replaced the algorithm
+            set_algo( std::move( next_algo_) );
+        }
         if ( shutdown_ && worker_queue_.empty() ) {
             // all fibers of this thread have terminated, the dispatcher-context ends as
             // last one: its fiber-specific data were set by completion handlers
@@ -187,7 +191,9 @@ scheduler::dispatch() noexcept {
         // must be called after remote_ready2ready_()
         sleep2ready_();
         // get next ready context
+        algo_in_use_ = true;
         context * ctx = pick_next_();
+        algo_in_use_ = false;
         if ( nullptr != ctx) {
             BOOST_ASSERT( ctx->is_resumable() );
             BOOST_ASSERT( ! ctx->ready_is_linked() );
@@ -200,7 +206,7 @@ scheduler::dispatch() noexcept {
             // so that ready-queue never becomes empty
             ctx->resume( dispatcher_ctx_.get() );
             BOOST_ASSERT( context::active() == dispatcher_ctx_.get() );
-        } else {
+        } else if ( nullptr == next_algo_) {
             // no ready context, wait till signaled
             // set deadline to highest value
             std::chrono::steady_clock::time_point suspend_time =
@@ -211,7 +217,9 @@ scheduler::dispatch() noexcept {
                 suspend_time = i->tp_;
             }
             // no ready context, wait till signaled
+            algo_in_use_ = true;
             algo_->suspend_until( suspend_time);
+            algo_in_use_ = false;
         }
     }
     // release termianted context'
@@ -378,6 +386,13 @@ scheduler::has_ready_fibers() const noexcept {
 
 void
 scheduler::set_algo( algo::algorithm::ptr_t algo) noexcept {
+    if ( algo_in_use_) {
+        // Called by a completion handler, or by a fiber that a completion handler has
+        // launched: algo_ must not be destroyed before the dispatcher-context has returned
+        // from its function.
+        next_algo_ = std::move( algo);
+        return;
+    }
     if ( algo_ == algo) {
         // nothing to replace, the loop below would never end
         return;
@@ -392,6 +407,7 @@ scheduler::set_algo( algo::algorithm::ptr_t algo) noexcept {
     };
     // move remaining context in current scheduler to new one
     // has_ready_fibers() does not report the dispatcher-context
+    algo_in_use_ = true;
     for ( context * ctx = pick_next_(); nullptr != ctx; ctx = pick_next_() ) {
         // The current algorithm might compare the properties of the contexts it still
         // contains. Therefore the properties are replaced one after the other.
@@ -399,6 +415,7 @@ scheduler::set_algo( algo::algorithm::ptr_t algo) noexcept {
         algo->awakened( ctx);
         ctx->ready_ = true;
     }
+    algo_in_use_ = false;
     // running and suspended context'
     for ( context & ctx : worker_queue_) {
         attach_to_new( & ctx);

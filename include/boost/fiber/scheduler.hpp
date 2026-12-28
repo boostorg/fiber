@@ -92,6 +92,11 @@ private:
     std::atomic< std::size_t >                                  notifiers_{ 0 };
 #endif
     algo::algorithm::ptr_t             algo_;
+    // replaces algo_ after the dispatcher-context has returned from algo_
+    algo::algorithm::ptr_t             next_algo_{};
+    // the dispatcher-context executes a function of algo_ that might execute completion
+    // handlers
+    bool                               algo_in_use_{ false };
     // sleep-queue contains context' which have been called
     // scheduler::wait_until()
     sleep_queue_type                                            sleep_queue_{};

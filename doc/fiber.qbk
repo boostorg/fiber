@@ -508,6 +508,8 @@ its ready fibers are passed to the new one. If `SchedAlgo` is a subclass of
 [template_link algorithm_with_properties] with the template argument `PROPS`, a
 fiber keeps its properties if they are an instance of `PROPS`. Otherwise they
 are replaced too, and references to the former properties become invalid.]]
+[[Note:] [If a [link asio completion handler] calls the function, the current
+scheduling algorithm is replaced after the completion handler has returned.]]
 [[Throws:] [Nothing]]
 [[See also:] [[link scheduling Scheduling], [link custom Customization]]]
 ]
