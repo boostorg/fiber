@@ -116,6 +116,22 @@ scheduler::sleep2ready_() noexcept {
     }
 }
 
+void
+scheduler::awakened_( context * ctx) noexcept {
+    BOOST_ASSERT( ! ctx->ready_);
+    algo_->awakened( ctx);
+    ctx->ready_ = true;
+}
+
+context *
+scheduler::pick_next_() noexcept {
+    context * ctx = algo_->pick_next();
+    if ( nullptr != ctx) {
+        ctx->ready_ = false;
+    }
+    return ctx;
+}
+
 scheduler::scheduler(algo::algorithm::ptr_t algo) noexcept :
     algo_{algo} {
 }
@@ -166,7 +182,7 @@ scheduler::dispatch() noexcept {
         // must be called after remote_ready2ready_()
         sleep2ready_();
         // get next ready context
-        context * ctx = algo_->pick_next();
+        context * ctx = pick_next_();
         if ( nullptr != ctx) {
             BOOST_ASSERT( ctx->is_resumable() );
             BOOST_ASSERT( ! ctx->ready_is_linked() );
@@ -214,7 +230,7 @@ scheduler::schedule( context * ctx) noexcept {
         ctx->sleep_unlink();
     }
     // push new context to ready-queue
-    algo_->awakened( ctx);
+    awakened_( ctx);
 }
 
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
@@ -267,7 +283,7 @@ scheduler::terminate( detail::spinlock_lock & lk, context * ctx) noexcept {
     // release lock
     lk.unlock();
     // this fiber ends, resume another fiber
-    return algo_->pick_next()->resume_on_exit();
+    return pick_next_()->resume_on_exit();
 }
 
 void
@@ -282,7 +298,7 @@ scheduler::yield( context * ctx) noexcept {
     BOOST_ASSERT( ! ctx->sleep_is_linked() );
     BOOST_ASSERT( ! ctx->terminated_is_linked() );
     // resume another fiber
-    algo_->pick_next()->resume( ctx);
+    pick_next_()->resume( ctx);
 }
 
 bool
@@ -302,7 +318,7 @@ scheduler::wait_until( context * ctx,
     ctx->tp_ = sleep_tp;
     ctx->sleep_link( sleep_queue_);
     // resume another context
-    algo_->pick_next()->resume();
+    pick_next_()->resume();
     // context has been resumed
     // the clock does not tell the reason: a context that was signaled in
     // time might be resumed after the deadline
@@ -329,7 +345,7 @@ scheduler::wait_until( context * ctx,
     ctx->tp_ = sleep_tp;
     ctx->sleep_link( sleep_queue_);
     // resume another context
-    algo_->pick_next()->resume( lk);
+    pick_next_()->resume( lk);
     // context has been resumed
     return ! ctx->timed_out_;
 }
@@ -339,7 +355,7 @@ scheduler::suspend() noexcept {
     BOOST_ASSERT_MSG( ! context::active()->is_context( type::dispatcher_context),
                       "dispatcher-context must not be suspended");
     // resume another context
-    algo_->pick_next()->resume();
+    pick_next_()->resume();
 }
 
 void
@@ -347,7 +363,7 @@ scheduler::suspend( detail::spinlock_lock & lk) noexcept {
     BOOST_ASSERT_MSG( ! context::active()->is_context( type::dispatcher_context),
                       "dispatcher-context must not be suspended");
     // resume another context
-    algo_->pick_next()->resume( lk);
+    pick_next_()->resume( lk);
 }
 
 bool
@@ -361,11 +377,29 @@ scheduler::set_algo( algo::algorithm::ptr_t algo) noexcept {
         // nothing to replace, the loop below would never end
         return;
     }
+    // the properties of a context must not access the replaced algorithm any more
+    auto attach_to_new = [&algo]( context * ctx) noexcept {
+        fiber_properties * props = ctx->get_properties();
+        if ( nullptr != props) {
+            props->set_algorithm( nullptr);
+        }
+        algo->attach_context_( ctx);
+    };
     // move remaining context in current scheduler to new one
     // has_ready_fibers() does not report the dispatcher-context
-    for ( context * ctx = algo_->pick_next(); nullptr != ctx; ctx = algo_->pick_next() ) {
+    for ( context * ctx = pick_next_(); nullptr != ctx; ctx = pick_next_() ) {
+        // The current algorithm might compare the properties of the contexts it still
+        // contains. Therefore the properties are replaced one after the other.
+        attach_to_new( ctx);
         algo->awakened( ctx);
+        ctx->ready_ = true;
     }
+    // running and suspended context'
+    for ( context & ctx : worker_queue_) {
+        attach_to_new( & ctx);
+    }
+    attach_to_new( main_ctx_);
+    attach_to_new( dispatcher_ctx_.get() );
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
     detail::spinlock_lock lk{ remote_ready_splk_ };
     algo_.swap( algo);
@@ -386,6 +420,7 @@ scheduler::attach_main_context( context * ctx) noexcept {
     // should not be in worker-queue
     main_ctx_ = ctx;
     main_ctx_->scheduler_ = this;
+    algo_->attach_context_( main_ctx_);
 }
 
 void
@@ -404,7 +439,8 @@ scheduler::attach_dispatcher_context( intrusive_ptr< context > ctx) noexcept {
     // the dispatcher-context is resumed and
     // scheduler::dispatch() is executed
     dispatcher_ctx_->scheduler_ = this;
-    algo_->awakened( dispatcher_ctx_.get() );
+    algo_->attach_context_( dispatcher_ctx_.get() );
+    awakened_( dispatcher_ctx_.get() );
 }
 
 void
@@ -420,6 +456,7 @@ scheduler::attach_worker_context( context * ctx) noexcept {
     BOOST_ASSERT( ! ctx->worker_is_linked() );
     ctx->worker_link( worker_queue_);
     ctx->scheduler_ = this;
+    algo_->attach_context_( ctx);
     // an attached context must belong at least to worker-queue
 }
 

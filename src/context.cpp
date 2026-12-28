@@ -87,14 +87,14 @@ struct context_initializer {
     {
         // main fiber context of this thread
         context * main_ctx = new main_context{};
+        // make main context to active context, before the algorithm is called the first time
+        active_ = main_ctx;
         // scheduler of this thread
         auto sched = new scheduler(algo);
         // attach main context to scheduler
         sched->attach_main_context( main_ctx);
         // create and attach dispatcher context to scheduler
         sched->attach_dispatcher_context( make_context_on_stack< dispatcher_context >( std::move( salloc) ) );
-        // make main context to active context
-        active_ = main_ctx;
     }
 
     void deinitialize()

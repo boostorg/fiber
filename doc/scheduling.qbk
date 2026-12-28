@@ -284,10 +284,15 @@ to the base-class `fiber_properties` constructor.]]
         void notify() noexcept;
 
 [variablelist
-[[Effects:] [Pass control to the custom [template_link
+[[Effects:] [If the fiber is ready, pass control to the custom [template_link
 algorithm_with_properties] subclass[s] [member_link
-algorithm_with_properties..property_change] method.]]
+algorithm_with_properties..property_change] method. A fiber is ready if it was
+passed to [member_link algorithm_with_properties..awakened] and has not been
+returned by [member_link algorithm_with_properties..pick_next] yet. Otherwise
+`notify()` has no effect, because the custom scheduler gets the new value with
+the next call of `awakened()`.]]
 [[Throws:] [Nothing.]]
+[[Note:] [`notify()` must be called by the thread that executes the fiber.]]
 [[Note:] [A custom scheduler[s] [member_link
 algorithm_with_properties..pick_next] method might dynamically select
 from the ready fibers, or [member_link
@@ -419,7 +424,7 @@ all relevant properties.]]
 [[Throws:] [Nothing.]]
 [[Note:] [This method is only called when a custom [class_link
 fiber_properties] subclass explicitly calls [member_link
-fiber_properties..notify].]]
+fiber_properties..notify] while the fiber is ready.]]
 ]
 
 [member_heading algorithm_with_properties..new_properties]

@@ -461,6 +461,11 @@ algorithm, make that thread call `use_scheduling_algorithm()` before any other
 __boost_fiber__ entry point. If no scheduler has been set for the current
 thread by the time __boost_fiber__ needs to use it, the library will
 create a default [class_link round_robin] instance for this thread.]]
+[[Note:] [If the thread already uses a scheduling algorithm, it is replaced and
+its ready fibers are passed to the new one. If `SchedAlgo` is a subclass of
+[template_link algorithm_with_properties] with the template argument `PROPS`, a
+fiber keeps its properties if they are an instance of `PROPS`. Otherwise they
+are replaced too, and references to the former properties become invalid.]]
 [[Throws:] [Nothing]]
 [[See also:] [[link scheduling Scheduling], [link custom Customization]]]
 ]

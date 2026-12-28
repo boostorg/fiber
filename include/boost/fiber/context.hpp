@@ -126,6 +126,7 @@ private:
     friend class main_context;
     template< typename Fn, typename ... Arg > friend class worker_context;
     friend class scheduler;
+    friend class fiber_properties;
 
     struct fss_data {
         void                                *   vp{ nullptr };
@@ -159,6 +160,9 @@ private:
     bool                                                terminated_{ false };
     // the deadline of wait_until() has woken the context, only used by its own thread
     bool                                                timed_out_{ false };
+    // passed to algorithm::awakened(), but not returned by algorithm::pick_next() yet, only
+    // used by its own thread
+    bool                                                ready_{ false };
     wait_queue                                          wait_queue_{};
 public:
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)

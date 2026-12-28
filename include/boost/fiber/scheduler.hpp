@@ -115,6 +115,12 @@ private:
 
     void sleep2ready_() noexcept;
 
+    // passes a ready context to the algorithm
+    void awakened_( context *) noexcept;
+
+    // returns the next context selected by the algorithm
+    context * pick_next_() noexcept;
+
 public:
     scheduler(algo::algorithm::ptr_t algo) noexcept;
 

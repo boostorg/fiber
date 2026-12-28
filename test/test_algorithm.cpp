@@ -4,10 +4,15 @@
 //    (See accompanying file LICENSE_1_0.txt or copy at
 //          http://www.boost.org/LICENSE_1_0.txt)
 //
-// Replaces the scheduling algorithm of a thread that already executes fibers.
+// Scheduling algorithms with properties, and the replacement of the algorithm of a thread
+// that already executes fibers.
 
+#include <algorithm>
+#include <chrono>
 #include <string>
 #include <thread>
+#include <typeinfo>
+#include <vector>
 
 #include <boost/test/unit_test.hpp>
 
@@ -20,6 +25,101 @@ template< typename Fn >
 void run( Fn fn) {
     std::thread( fn).join();
 }
+
+class priority_props : public boost::fibers::fiber_properties {
+private:
+    int     priority_{ 0 };
+
+public:
+    explicit priority_props( boost::fibers::context * ctx) :
+        fiber_properties( ctx) {
+    }
+
+    int get_priority() const {
+        return priority_;
+    }
+
+    void set_priority( int priority) {
+        priority_ = priority;
+        notify();
+    }
+};
+
+class name_props : public boost::fibers::fiber_properties {
+public:
+    std::string     name{ "name" };
+
+    explicit name_props( boost::fibers::context * ctx) :
+        fiber_properties( ctx) {
+    }
+};
+
+// The ready fibers are stored in an own container, a fiber with a higher priority is
+// resumed first.
+template< typename Props >
+class scheduler_with_properties : public boost::fibers::algo::algorithm_with_properties< Props > {
+private:
+    typedef std::vector< boost::fibers::context * > queue_type;
+
+    boost::fibers::algo::round_robin    rr_{};
+    queue_type                          queue_{};
+
+    int priority_( boost::fibers::context *, name_props const&) {
+        return 0;
+    }
+
+    int priority_( boost::fibers::context * ctx, priority_props const& props) {
+        // the dispatcher-context waits for the other fibers
+        return ctx->is_context( boost::fibers::type::dispatcher_context)
+            ? -1
+            : props.get_priority();
+    }
+
+public:
+    using boost::fibers::algo::algorithm_with_properties< Props >::awakened;
+
+    void awakened( boost::fibers::context * ctx, Props & props) noexcept override {
+        const int priority = priority_( ctx, props);
+        queue_.insert(
+            std::find_if( queue_.begin(), queue_.end(),
+                          [this,priority]( boost::fibers::context * other){
+                            return priority_( other, this->properties( other) ) < priority;
+                          }),
+            ctx);
+    }
+
+    boost::fibers::context * pick_next() noexcept override {
+        if ( queue_.empty() ) {
+            return nullptr;
+        }
+        boost::fibers::context * ctx = queue_.front();
+        queue_.erase( queue_.begin() );
+        return ctx;
+    }
+
+    bool has_ready_fibers() const noexcept override {
+        return ! queue_.empty();
+    }
+
+    void suspend_until( std::chrono::steady_clock::time_point const& time_point) noexcept override {
+        rr_.suspend_until( time_point);
+    }
+
+    void notify() noexcept override {
+        rr_.notify();
+    }
+
+    void property_change( boost::fibers::context * ctx, Props & props) noexcept override {
+        typename queue_type::iterator i = std::find( queue_.begin(), queue_.end(), ctx);
+        if ( queue_.end() != i) {
+            queue_.erase( i);
+            awakened( ctx, props);
+        }
+    }
+};
+
+typedef scheduler_with_properties< priority_props > priority_scheduler;
+typedef scheduler_with_properties< name_props >     name_scheduler;
 
 bool initialize_thread( algorithm_ptr algo) {
     return boost::fibers::initialize_thread(
@@ -44,11 +144,142 @@ void test_same_algorithm() {
     BOOST_CHECK_EQUAL( "12", order);
 }
 
+// property_change() is called for each ready fiber, the container does not matter
+void test_property_change() {
+    std::string order;
+    run([&order](){
+        boost::fibers::use_scheduling_algorithm< priority_scheduler >();
+        boost::fibers::fiber f1( boost::fibers::launch::post, [&order](){ order += '1'; });
+        boost::fibers::fiber f2( boost::fibers::launch::post, [&order](){ order += '2'; });
+        boost::fibers::fiber f3( boost::fibers::launch::post, [&order](){ order += '3'; });
+        f3.properties< priority_props >().set_priority( 1);
+        f1.join();
+        f2.join();
+        f3.join();
+    });
+    BOOST_CHECK_EQUAL( "312", order);
+}
+
+// a fiber has properties as soon as it was launched, also if it was never ready
+void test_properties_launch_dispatch() {
+    int priority = 0;
+    run([&priority](){
+        boost::fibers::use_scheduling_algorithm< priority_scheduler >();
+        boost::fibers::barrier b{ 2 };
+        boost::fibers::fiber f( boost::fibers::launch::dispatch, [&b,&priority](){
+            b.wait();
+            priority = boost::this_fiber::properties< priority_props >().get_priority();
+        });
+        f.properties< priority_props >().set_priority( 7);
+        b.wait();
+        f.join();
+    });
+    BOOST_CHECK_EQUAL( 7, priority);
+}
+
+// the properties were created by the application
+void test_own_properties() {
+    int priority[3] = { 0, 0, 0 };
+    run([&priority](){
+        boost::fibers::use_scheduling_algorithm< priority_scheduler >();
+        priority_props * props = new priority_props( nullptr);
+        props->set_priority( 5);
+        boost::fibers::fiber f(
+            boost::fibers::launch::dispatch,
+            static_cast< boost::fibers::fiber_properties * >( props),
+            [&priority](){
+                priority_props & props = boost::this_fiber::properties< priority_props >();
+                priority[0] = props.get_priority();
+                props.set_priority( 6);
+            });
+        priority[1] = f.properties< priority_props >().get_priority();
+        f.join();
+    });
+    // the default algorithm does not use properties
+    run([&priority](){
+        priority_props * props = new priority_props( nullptr);
+        props->set_priority( 5);
+        boost::fibers::fiber f(
+            boost::fibers::launch::post,
+            static_cast< boost::fibers::fiber_properties * >( props),
+            [](){});
+        f.properties< priority_props >().set_priority( 7);
+        priority[2] = f.properties< priority_props >().get_priority();
+        f.join();
+    });
+    BOOST_CHECK_EQUAL( 5, priority[0]);
+    BOOST_CHECK_EQUAL( 6, priority[1]);
+    BOOST_CHECK_EQUAL( 7, priority[2]);
+}
+
+// The algorithm is replaced while fibers wait and other fibers are ready.
+void test_replaced_algorithm() {
+    std::string order;
+    run([&order](){
+        boost::fibers::use_scheduling_algorithm< priority_scheduler >();
+        boost::fibers::barrier b{ 4 };
+        boost::fibers::fiber f1( boost::fibers::launch::post, [&](){ b.wait(); order += '1'; });
+        // f1 waits
+        boost::this_fiber::yield();
+        // f2 and f3 are ready
+        boost::fibers::fiber f2( boost::fibers::launch::post, [&](){ b.wait(); order += '2'; });
+        boost::fibers::fiber f3( boost::fibers::launch::post, [&](){ b.wait(); order += '3'; });
+        // The new algorithm does not use properties, but they are still available. They must
+        // not access the replaced algorithm.
+        boost::fibers::use_scheduling_algorithm< boost::fibers::algo::round_robin >();
+        f1.properties< priority_props >().set_priority( 0);
+        f2.properties< priority_props >().set_priority( 0);
+        f3.properties< priority_props >().set_priority( 1);
+        // the same class of properties, the values are kept
+        boost::fibers::use_scheduling_algorithm< priority_scheduler >();
+        // f2 and f3 wait
+        boost::this_fiber::yield();
+        // the main fiber is the last one, it returns immediately
+        b.wait();
+        f2.properties< priority_props >().set_priority( 2);
+        f1.join();
+        f2.join();
+        f3.join();
+    });
+    BOOST_CHECK_EQUAL( "231", order);
+}
+
+// The new algorithm uses another class of properties.
+void test_replaced_properties() {
+    std::string name;
+    bool bad_cast = false;
+    run([&name,&bad_cast](){
+        boost::fibers::use_scheduling_algorithm< priority_scheduler >();
+        boost::fibers::barrier b{ 2 };
+        boost::fibers::fiber f1( boost::fibers::launch::dispatch, [&b](){ b.wait(); });
+        boost::fibers::fiber f2( boost::fibers::launch::post, [](){});
+        boost::fibers::use_scheduling_algorithm< name_scheduler >();
+        name += f1.properties< name_props >().name.front();
+        name += f2.properties< name_props >().name.front();
+        name += boost::this_fiber::properties< name_props >().name.front();
+        try {
+            f1.properties< priority_props >();
+        } catch ( std::bad_cast const&) {
+            bad_cast = true;
+        }
+        b.wait();
+        f1.join();
+        f2.join();
+    });
+    BOOST_CHECK_EQUAL( "nnn", name);
+    BOOST_CHECK( bad_cast);
+}
+
 boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     boost::unit_test::test_suite * test =
         BOOST_TEST_SUITE("Boost.Fiber: scheduling algorithm test suite");
 
     test->add( BOOST_TEST_CASE( & test_same_algorithm) );
+    test->add( BOOST_TEST_CASE( & test_property_change) );
+    test->add( BOOST_TEST_CASE( & test_properties_launch_dispatch) );
+    test->add( BOOST_TEST_CASE( & test_own_properties) );
+    test->add( BOOST_TEST_CASE( & test_replaced_algorithm) );
+    test->add( BOOST_TEST_CASE( & test_replaced_properties) );
 
     return test;
 }

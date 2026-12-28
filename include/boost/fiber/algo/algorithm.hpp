@@ -47,6 +47,12 @@ public:
 
     virtual void notify() noexcept = 0;
 
+    // Called by the scheduler if it starts to manage a context, or if this algorithm
+    // replaces the algorithm of a thread -- don't directly call. Overridden by
+    // algorithm_with_properties, other subclasses use awakened().
+    virtual void attach_context_( context *) noexcept {
+    }
+
     #if !defined(BOOST_EMBTC)
       
     friend void intrusive_ptr_add_ref( algorithm * algo) noexcept {
@@ -102,13 +108,12 @@ template< typename PROPS >
 struct algorithm_with_properties : public algorithm_with_properties_base {
     typedef algorithm_with_properties_base super;
 
-    // Mark this override 'final': algorithm_with_properties subclasses
-    // must override awakened() with properties parameter instead. Otherwise
-    // you'd have to remember to start every subclass awakened() override
-    // with: algorithm_with_properties<PROPS>::awakened(fb);
-    void awakened( context * ctx) noexcept final {
+    // called by the scheduler and awakened() -- don't directly call
+    void attach_context_( context * ctx) noexcept final {
         fiber_properties * props = super::get_properties( ctx);
-        if ( BOOST_LIKELY( nullptr == props) ) {
+        // The properties might be of another class, if they were created by
+        // an algorithm that was replaced by this one.
+        if ( nullptr == dynamic_cast< PROPS * >( props) ) {
             // TODO: would be great if PROPS could be allocated on the new
             // fiber's stack somehow
             props = new_properties( ctx);
@@ -119,10 +124,20 @@ struct algorithm_with_properties : public algorithm_with_properties_base {
                               "new_properties() must return properties class");
             super::set_properties( ctx, props);
         }
-        // Set algo_ again every time this fiber becomes READY. That
-        // handles the case that the algorithm of this thread was replaced
-        // by a new algorithm subclass instance.
         props->set_algorithm( this);
+    }
+
+    // Mark this override 'final': algorithm_with_properties subclasses
+    // must override awakened() with properties parameter instead. Otherwise
+    // you'd have to remember to start every subclass awakened() override
+    // with: algorithm_with_properties<PROPS>::awakened(fb);
+    void awakened( context * ctx) noexcept final {
+        fiber_properties * props = super::get_properties( ctx);
+        // The scheduler has attached the context to this algorithm, unless
+        // this method is called by another algorithm that delegates to it.
+        if ( BOOST_UNLIKELY( nullptr == props || ! props->has_algorithm( this) ) ) {
+            attach_context_( ctx);
+        }
 
         // Okay, now forward the call to subclass override.
         awakened( ctx, properties( ctx) );

@@ -56,10 +56,11 @@ void sleep_for( std::chrono::duration< Rep, Period > const& timeout_duration) {
 template< typename PROPS >
 PROPS & properties() {
     fibers::fiber_properties * props = fibers::context::active()->get_properties();
-    if ( BOOST_LIKELY( nullptr == props) ) {
-        // props could be nullptr if the thread's main fiber has not yet
-        // yielded (not yet passed through algorithm_with_properties::
-        // awakened()). Address that by yielding right now.
+    if ( BOOST_UNLIKELY( nullptr == props) ) {
+        // The scheduler creates props if it attaches a fiber to a subclass of
+        // algorithm_with_properties. props could be nullptr if the algorithm
+        // only delegates to such a subclass and this fiber has not yet passed
+        // through awakened(). Address that by yielding right now.
         yield();
         // Try again to obtain the fiber_properties subclass instance ptr.
         // Walk through the whole chain again because who knows WHAT might

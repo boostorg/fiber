@@ -37,7 +37,8 @@ class BOOST_FIBERS_DECL fiber_properties {
 protected:
     // initialized by constructor
     context         *   ctx_;
-    // set every time this fiber becomes READY
+    // the algorithm that uses this instance, nullptr if the algorithm
+    // of the thread does not use properties
     algo::algorithm *   algo_{ nullptr };
 
     // Inform the relevant algorithm instance that something important
@@ -67,6 +68,10 @@ public:
     // must be able to call this
     void set_algorithm( algo::algorithm * algo) noexcept {
         algo_ = algo;
+    }
+
+    bool has_algorithm( algo::algorithm const* algo) const noexcept {
+        return algo_ == algo;
     }
 
     // not really intended for public use, but required to set properties
