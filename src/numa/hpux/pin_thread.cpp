@@ -32,7 +32,7 @@ void pin_thread( std::uint32_t cpuid, std::thread::native_handle_type h) {
                                            & spu,
                                            static_cast< pthread_spu_t >( cpuid),
                                            h);
-    if ( BOOST_UNLIKELY( 0 != err) )
+    if ( BOOST_UNLIKELY( 0 != err) ) {
         throw std::system_error(
                 std::error_code( err, std::system_category() ),
                 "pthread_processor_bind_np() failed");

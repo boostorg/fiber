@@ -103,6 +103,10 @@ std::set< std::uint32_t > ids_from_line( std::string const& content) {
     al::split( v1, content, al::is_any_of(",") );
     for ( std::string entry : v1) {
         al::trim( entry);
+        if ( entry.empty() ) {
+            // splitting an empty line results in one empty entry
+            continue;
+        }
         std::vector< std::string > v2;
         al::split( v2, entry, al::is_any_of("-") );
         BOOST_ASSERT( ! v2.empty() );

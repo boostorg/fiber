@@ -35,12 +35,12 @@ std::vector< node > topology() {
         while ( -1 != cpu_id) {
             int node_id = ::mpctl( MPC_SPUTOLDOM, cpu_id, 0);
             if ( BOOST_UNLIKELY( -1 == node_id) ) {
-                throw std::system_errors{
-                        std::error_codes{ errno, std::system_category() },
+                throw std::system_error{
+                        std::error_code{ errno, std::system_category() },
                         "mpctl() failed" };
             }
-            map[id].id = static_cast< std::uint32_t >( node_id);
-            map[id].logical_cpus.insert( static_cast< std::uint32_t >( cpu_id) );
+            map[node_id].id = static_cast< std::uint32_t >( node_id);
+            map[node_id].logical_cpus.insert( static_cast< std::uint32_t >( cpu_id) );
             cpu_id = ::mpctl( MPC_GETNEXTSPU_SYS, cpu_id, 0);
         }
         for ( auto entry : map) {
