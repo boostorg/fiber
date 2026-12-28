@@ -117,7 +117,6 @@ If no fiber is ready, the fiber manager calls [member_link
 algorithm..suspend_until]. This is the place to let Asio suspend the thread:
 
         void suspend_until( std::chrono::steady_clock::time_point const& abs_time) noexcept {
-            dispatcher_ = context::active();
             if ( ! * woken_) {
                 if ( (std::chrono::steady_clock::time_point::max)() == abs_time) {
                     io_ctx_->run_one();
@@ -142,10 +141,8 @@ Then the other thread calls [member_link algorithm..notify]. Each completion
 handler ends the call of `run_one()`, so `notify()` simply posts one:
 
         void notify() noexcept {
-            if ( context::active() != dispatcher_) {
-                std::shared_ptr< bool > woken = woken_;
-                boost::asio::post( * io_ctx_, [woken](){ * woken = true; });
-            }
+            std::shared_ptr< bool > woken = woken_;
+            boost::asio::post( * io_ctx_, [woken](){ * woken = true; });
         }
 
 The fiber manager does not call `suspend_until()` as long as fibers are ready.
@@ -174,11 +171,6 @@ If you write a scheduler of this kind, pay attention to the following details:
   that was posted by `notify()`. `woken_` ensures that the next call of
   `suspend_until()` does not block, and the fiber manager looks for ready fibers
   again.
-* The dispatcher fiber itself calls `notify()` repeatedly while a terminating
-  thread waits for its last fibers. If these calls posted completion handlers,
-  `run_one()` would return immediately, and the thread would spin. Therefore
-  `notify()` compares the calling fiber with `dispatcher_`. This is a
-  `std::atomic< context * >`, because other threads read it.
 * The completion handler posted by `notify()` might be executed after the
   scheduler has been destroyed, for instance if a new scheduler drives the same
   `io_context`. The completion handler must not access the scheduler. Therefore

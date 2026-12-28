@@ -149,12 +149,9 @@ boost::context::fiber
 scheduler::dispatch() noexcept {
     BOOST_ASSERT( context::active() == dispatcher_ctx_);
     for (;;) {
-        if ( shutdown_) {
-            // notify sched-algorithm about termination
-            algo_->notify();
-            if ( worker_queue_.empty() ) {
-                break;
-            }
+        if ( shutdown_ && worker_queue_.empty() ) {
+            // all fibers of this thread have terminated
+            break;
         }
         // release terminated context'
         release_terminated_();

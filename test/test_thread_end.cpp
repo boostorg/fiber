@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <thread>
 
 #include <boost/config.hpp>
@@ -110,6 +111,36 @@ void replace_algorithm( boost::fibers::future< void > & f) {
 void test_replace_algorithm() {
     test_notify( replace_algorithm);
 }
+
+class count_suspends : public boost::fibers::algo::round_robin {
+private:
+    std::size_t         &   count_;
+
+public:
+    explicit count_suspends( std::size_t & count) :
+        count_( count) {
+    }
+
+    void suspend_until( std::chrono::steady_clock::time_point const& time_point) noexcept override {
+        ++count_;
+        boost::fibers::algo::round_robin::suspend_until( time_point);
+    }
+};
+
+// a thread that has to wait for a detached fiber before it terminates, must block
+void test_no_busy_waiting() {
+    std::size_t count = 0;
+    boost::fibers::promise< void > p;
+    boost::fibers::future< void > f = p.get_future();
+    std::thread t([&count,&f](){
+        boost::fibers::use_scheduling_algorithm< count_suspends >( count);
+        wait_in_detached_fiber( f);
+    });
+    std::this_thread::sleep_for( std::chrono::milliseconds( 100) );
+    p.set_value();
+    t.join();
+    BOOST_CHECK_GT( std::size_t( 10), count);
+}
 #endif
 
 boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
@@ -120,6 +151,7 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_end_of_thread) );
     test->add( BOOST_TEST_CASE( & test_end_of_thread_with_detached_fiber) );
     test->add( BOOST_TEST_CASE( & test_replace_algorithm) );
+    test->add( BOOST_TEST_CASE( & test_no_busy_waiting) );
 #endif
 
     return test;

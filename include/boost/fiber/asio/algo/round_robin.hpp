@@ -82,7 +82,6 @@ private:
     std::shared_ptr< boost::asio::io_context >          io_ctx_;
     asio::detail::scheduler_service                 &   svc_;
     work_type                                           work_;
-    std::atomic< context * >                            dispatcher_{ nullptr };
     std::size_t                                         picked_{ 0 };
     bool                                                running_{ false };
 
@@ -143,7 +142,6 @@ public:
     }
 
     void suspend_until( std::chrono::steady_clock::time_point const& time_point) noexcept override {
-        dispatcher_.store( context::active(), std::memory_order_relaxed);
         // scheduler::dispatch() empties the remote ready-queue before it calls
         // pick_next(). If poll_() has consumed the wake handler, then the
         // remote ready-queue might be filled again: return without blocking.
@@ -160,11 +158,6 @@ public:
     }
 
     void notify() noexcept override {
-        // scheduler::dispatch() notifies itself while it waits for the last
-        // fibers at thread exit: nothing is blocked
-        if ( context::active() == dispatcher_.load( std::memory_order_relaxed) ) {
-            return;
-        }
         if ( ! svc_.wake_pending.exchange( true, std::memory_order_acq_rel) ) {
             asio::detail::scheduler_service * svc = & svc_;
             boost::asio::post( * io_ctx_, [svc]() noexcept {
