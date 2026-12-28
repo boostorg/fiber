@@ -272,6 +272,9 @@ apply:
   use a [template_link buffered_channel] if copying or moving a value suspends
   the fiber.
 * An exception that leaves a completion handler terminates the program.
+* All completion handlers of a thread share the [link fls fiber-specific data] of
+  the dispatcher fiber. The cleanup functions are called when the thread
+  terminates, they must not suspend in this case.
 * A completion handler uses the stack of the dispatcher fiber. The stack
   allocator passed to [function_link initialize_thread] determines the size of
   this stack.

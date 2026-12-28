@@ -6,6 +6,7 @@
   http://www.boost.org/LICENSE_1_0.txt).
 ]
 
+[#fls]
 [section:fls Fiber local storage]
 
 [heading Synopsis]
@@ -25,6 +26,10 @@ order.
 The cleanup functions are executed by the exiting fiber. They are allowed to suspend
 it. [member_link fiber..join] returns after the last cleanup function has returned.
 The main fiber of a thread exits when the thread terminates.
+
+A cleanup function is allowed to use the __fsp__ it belongs to. `get()` returns
+the pointer that is cleaned up. If the cleanup function stores another pointer,
+it is called again with this pointer.
 
 [tip To store non-owning pointers, pass `nullptr` as the cleanup routine, e.g.
 
@@ -81,7 +86,7 @@ the fiber exits, or the __fsp__ is destroyed for the current fiber, __fsp__
 calls `fn` on that pointer if `fn` is not `nullptr`. If `fn` is `nullptr`, no
 cleanup is performed. If the no-arguments constructor is used, the default
 `delete`-based cleanup function destroys the fiber-local objects.]]
-[[Throws:] [__fiber_error__ if an error occurs.]]
+[[Throws:] [`std::bad_alloc` if memory can not be allocated.]]
 ]
 
 [heading Destructor]

@@ -262,13 +262,29 @@ context::resume_on_exit() noexcept {
 }
 
 void
+context::cleanup_fss_data_( uintptr_t key) {
+    // The cleanup function might access and modify the fiber-specific data, also those that
+    // belong to the same key. It still gets the old pointer, but the pointer is not cleaned
+    // up twice. If it stores another pointer, then this one is cleaned up too.
+    for (;;) {
+        auto i = fss_data_.find( key);
+        if ( fss_data_.end() == i || ! i->second.cleanup_function) {
+            return;
+        }
+        fss_data data;
+        data.vp = i->second.vp;
+        data.cleanup_function.swap( i->second.cleanup_function);
+        data.do_cleanup();
+    }
+}
+
+void
 context::release_fss_data_() noexcept {
     BOOST_ASSERT( this == active() );
     while ( ! fss_data_.empty() ) {
-        // the cleanup function might access and modify the fiber-specific data
-        fss_data_t::value_type data = * fss_data_.begin();
-        data.second.do_cleanup();
-        fss_data_.erase( data.first);
+        const uintptr_t key = fss_data_.begin()->first;
+        cleanup_fss_data_( key);
+        fss_data_.erase( key);
     }
 }
 
@@ -368,21 +384,14 @@ context::set_fss_data( void const * vp,
                        bool cleanup_existing) {
     BOOST_ASSERT( cleanup_fn);
     auto key = reinterpret_cast< uintptr_t >( vp);
-    auto i = fss_data_.find( key);
-    if ( fss_data_.end() != i) {
-        if( cleanup_existing) {
-            i->second.do_cleanup();
-        }
-        if ( nullptr != data) {
-            i->second = fss_data{ data, cleanup_fn };
-        } else {
-            fss_data_.erase( i);
-        }
-    } else if ( nullptr != data) {
-        fss_data_.insert(
-            std::make_pair(
-                key,
-                fss_data{ data, cleanup_fn } ) );
+    if ( cleanup_existing) {
+        // no iterator is valid after this call
+        cleanup_fss_data_( key);
+    }
+    if ( nullptr != data) {
+        fss_data_[key] = fss_data{ data, cleanup_fn };
+    } else {
+        fss_data_.erase( key);
     }
 }
 

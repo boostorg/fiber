@@ -169,8 +169,13 @@ scheduler::dispatch() noexcept {
     BOOST_ASSERT( context::active() == dispatcher_ctx_);
     for (;;) {
         if ( shutdown_ && worker_queue_.empty() ) {
-            // all fibers of this thread have terminated
-            break;
+            // all fibers of this thread have terminated, the dispatcher-context ends as
+            // last one: its fiber-specific data were set by completion handlers
+            dispatcher_ctx_->release_fss_data_();
+            if ( worker_queue_.empty() ) {
+                break;
+            }
+            // a cleanup function has launched a fiber
         }
         // release terminated context'
         release_terminated_();

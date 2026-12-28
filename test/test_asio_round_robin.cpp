@@ -351,6 +351,39 @@ void test_busy() {
     BOOST_CHECK_EQUAL( count, returned);
 }
 
+struct counted {
+    static int  instances;
+
+    counted() {
+        ++instances;
+    }
+
+    ~counted() {
+        --instances;
+    }
+};
+
+int counted::instances = 0;
+
+// the completion handlers share the fiber-specific data of the dispatcher-context
+void test_handler_fss() {
+    boost::fibers::fiber_specific_ptr< counted > ptr;
+    int instances = 0;
+    run([&ptr,&instances]( asio::io_context & io_ctx){
+        for ( int i = 0; i < 2; ++i) {
+            asio::post( io_ctx, [&ptr](){
+                if ( nullptr == ptr.get() ) {
+                    ptr.reset( new counted() );
+                }
+            });
+        }
+        asio::post( io_ctx, use_fiber);
+        instances = counted::instances;
+    });
+    BOOST_CHECK_EQUAL( 1, instances);
+    BOOST_CHECK_EQUAL( 0, counted::instances);
+}
+
 // there is always a ready handler
 struct repost {
     asio::io_context    &   io_ctx;
@@ -559,6 +592,7 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     // emulated TLS was already released
     test->add( BOOST_TEST_CASE( & test_reattach) );
     test->add( BOOST_TEST_CASE( & test_drain) );
+    test->add( BOOST_TEST_CASE( & test_handler_fss) );
 #endif
     test->add( BOOST_TEST_CASE( & test_foreign_io_context) );
     test->add( BOOST_TEST_CASE( & test_idle) );

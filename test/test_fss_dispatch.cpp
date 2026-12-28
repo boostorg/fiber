@@ -209,12 +209,14 @@ void test_fss_cleanup_not_called_for_null_pointer() {
 
 void fss_at_the_same_adress() {
   for(int i=0; i<2; i++) {
-    boost::fibers::fiber_specific_ptr<Dummy> local_fss(fss_custom_cleanup);
-    local_fss.reset(new Dummy);
     fss_cleanup_called=false;
+    {
+      boost::fibers::fiber_specific_ptr<Dummy> local_fss(fss_custom_cleanup);
+      BOOST_CHECK(!local_fss.get());
+      local_fss.reset(new Dummy);
+      BOOST_CHECK(!fss_cleanup_called);
+    }
     BOOST_CHECK(fss_cleanup_called);
-    fss_cleanup_called=false;
-    BOOST_CHECK(!fss_cleanup_called);
   }
 }
 
@@ -274,6 +276,7 @@ boost::unit_test::test_suite* init_unit_test_suite(int, char*[]) {
     test->add(BOOST_TEST_CASE(test_fss_does_no_cleanup_with_null_cleanup_function));
     test->add(BOOST_TEST_CASE(test_fss_does_not_call_cleanup_after_ptr_destroyed));
     test->add(BOOST_TEST_CASE(test_fss_cleanup_not_called_for_null_pointer));
+    test->add(BOOST_TEST_CASE(test_fss_at_the_same_adress));
     test->add(BOOST_TEST_CASE(test_const_fss));
 
     return test;

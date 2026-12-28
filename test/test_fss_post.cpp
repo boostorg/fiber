@@ -210,12 +210,14 @@ void test_fss_cleanup_not_called_for_null_pointer() {
 
 void fss_at_the_same_adress() {
   for(int i=0; i<2; i++) {
-    boost::fibers::fiber_specific_ptr<Dummy> local_fss(fss_custom_cleanup);
-    local_fss.reset(new Dummy);
     fss_cleanup_called=false;
+    {
+      boost::fibers::fiber_specific_ptr<Dummy> local_fss(fss_custom_cleanup);
+      BOOST_CHECK(!local_fss.get());
+      local_fss.reset(new Dummy);
+      BOOST_CHECK(!fss_cleanup_called);
+    }
     BOOST_CHECK(fss_cleanup_called);
-    fss_cleanup_called=false;
-    BOOST_CHECK(!fss_cleanup_called);
   }
 }
 
@@ -301,6 +303,49 @@ void test_fss_cleanup_sets_other_pointer() {
     BOOST_CHECK_EQUAL(4, fss_cleanup_calls);
 }
 
+boost::fibers::fiber_specific_ptr<Dummy>* fss_same = nullptr;
+
+void fss_cleanup_releases_same(Dummy* d) {
+    ++fss_cleanup_calls;
+    BOOST_CHECK(d == fss_same->release());
+    delete d;
+}
+
+void fss_cleanup_resets_same(Dummy* d) {
+    ++fss_cleanup_calls;
+    BOOST_CHECK(d == fss_same->get());
+    fss_same->reset(nullptr);
+    delete d;
+}
+
+void fss_cleanup_stores_other_object(Dummy* d) {
+    if (1 == ++fss_cleanup_calls) {
+        fss_same->reset(new Dummy);
+    }
+    delete d;
+}
+
+void check_fss_cleanup_modifies_same_pointer(void(*cleanup)(Dummy*), int additional_calls) {
+    fss_cleanup_calls = 0;
+    boost::fibers::fiber_specific_ptr<Dummy> fss(cleanup);
+    fss_same = &fss;
+    boost::fibers::fiber( boost::fibers::launch::post, [&fss,additional_calls](){
+        fss.reset(new Dummy);
+        Dummy* second = new Dummy;
+        fss.reset(second);
+        BOOST_CHECK_EQUAL(1 + additional_calls, fss_cleanup_calls);
+        BOOST_CHECK(second == fss.get());
+    }).join();
+    BOOST_CHECK_EQUAL(2 + additional_calls, fss_cleanup_calls);
+}
+
+// a cleanup function might use the instance of fiber_specific_ptr it belongs to
+void test_fss_cleanup_modifies_same_pointer() {
+    check_fss_cleanup_modifies_same_pointer(fss_cleanup_releases_same, 0);
+    check_fss_cleanup_modifies_same_pointer(fss_cleanup_resets_same, 0);
+    check_fss_cleanup_modifies_same_pointer(fss_cleanup_stores_other_object, 1);
+}
+
 boost::unit_test::test_suite* init_unit_test_suite(int, char*[]) {
     boost::unit_test::test_suite* test =
         BOOST_TEST_SUITE("Boost.Fiber: fss test suite");
@@ -311,10 +356,12 @@ boost::unit_test::test_suite* init_unit_test_suite(int, char*[]) {
     test->add(BOOST_TEST_CASE(test_fss_does_no_cleanup_with_null_cleanup_function));
     test->add(BOOST_TEST_CASE(test_fss_does_not_call_cleanup_after_ptr_destroyed));
     test->add(BOOST_TEST_CASE(test_fss_cleanup_not_called_for_null_pointer));
+    test->add(BOOST_TEST_CASE(test_fss_at_the_same_adress));
     test->add(BOOST_TEST_CASE(test_fss_cleanup_not_called_for_unset_pointer));
     test->add(BOOST_TEST_CASE(test_fss_main_fiber));
     test->add(BOOST_TEST_CASE(test_fss_cleanup_before_join_returns));
     test->add(BOOST_TEST_CASE(test_fss_cleanup_sets_other_pointer));
+    test->add(BOOST_TEST_CASE(test_fss_cleanup_modifies_same_pointer));
 
     return test;
 }
