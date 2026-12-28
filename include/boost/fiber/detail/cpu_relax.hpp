@@ -27,9 +27,13 @@ namespace boost {
 namespace fibers {
 namespace detail {
 
+// Gives the CPU a hint that this thread is in a spin-wait loop. Not named cpu_relax(), because
+// applications define macros and functions with this name.
+BOOST_FORCEINLINE
+void spin_wait_pause() noexcept {
 #if BOOST_ARCH_ARM
 # if BOOST_COMP_MSVC
-#  define cpu_relax() YieldProcessor();
+    YieldProcessor();
 # elif (defined(__ARM_ARCH_6K__) || \
         defined(__ARM_ARCH_6Z__) || \
         defined(__ARM_ARCH_6ZK__) || \
@@ -43,12 +47,12 @@ namespace detail {
         defined(__aarch64__))
 // http://groups.google.com/a/chromium.org/forum/#!msg/chromium-dev/YGVrZbxYOlU/Vpgy__zeBQAJ
 // mnemonic 'yield' is supported from ARMv6k onwards
-#  define cpu_relax() asm volatile ("yield" ::: "memory");
+    asm volatile ("yield" ::: "memory");
 # else
-#  define cpu_relax() asm volatile ("nop" ::: "memory");
+    asm volatile ("nop" ::: "memory");
 # endif
 #elif BOOST_ARCH_MIPS && (((__mips_isa_rev > 1) && defined(__mips32)) || ((__mips_isa_rev > 2)  && defined(__mips64)))
-# define cpu_relax() asm volatile ("pause" ::: "memory");
+    asm volatile ("pause" ::: "memory");
 #elif BOOST_ARCH_PPC
 // http://code.metager.de/source/xref/gnu/glibc/sysdeps/powerpc/sys/platform/ppc.h
 // http://stackoverflow.com/questions/5425506/equivalent-of-x86-pause-instruction-for-ppc
@@ -60,22 +64,21 @@ namespace detail {
 // extended mnemonics (available with POWER7)
 // yield   ==   or 27, 27, 27
 # if defined(__APPLE__) // Darwin PPC
-# define cpu_relax() asm volatile ("or r27,r27,r27" ::: "memory");
+    asm volatile ("or r27,r27,r27" ::: "memory");
 # else
-# define cpu_relax() asm volatile ("or 27,27,27" ::: "memory");
+    asm volatile ("or 27,27,27" ::: "memory");
 # endif
 #elif BOOST_ARCH_X86
 # if BOOST_COMP_MSVC || BOOST_COMP_MSVC_EMULATED
-#  define cpu_relax() YieldProcessor();
+    YieldProcessor();
 # else
-#  define cpu_relax() asm volatile ("pause" ::: "memory");
+    asm volatile ("pause" ::: "memory");
 # endif
 #else
-# define cpu_relax() { \
-   static constexpr std::chrono::microseconds us0{ 0 }; \
-   std::this_thread::sleep_for( us0); \
-  }
+    static constexpr std::chrono::microseconds us0{ 0 };
+    std::this_thread::sleep_for( us0);
 #endif
+}
 
 }}}
 

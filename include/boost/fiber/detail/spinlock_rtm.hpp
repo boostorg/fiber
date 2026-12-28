@@ -62,7 +62,7 @@ public:
                     const std::size_t z = distribution( generator);
                     ++collisions;
                     for ( std::size_t i = 0; i < z; ++i) {
-                        cpu_relax();
+                        spin_wait_pause();
                     }
                 } else {
                     std::this_thread::yield();
@@ -76,7 +76,7 @@ public:
                 while ( splk_.is_locked_( std::memory_order_relaxed) ) {
                     if ( BOOST_FIBERS_SPIN_BEFORE_SLEEP0 > count) {
                         ++count;
-                        cpu_relax();
+                        spin_wait_pause();
                     } else if ( BOOST_FIBERS_SPIN_BEFORE_YIELD > count) {
                         ++count; 
                         static constexpr std::chrono::microseconds us0{ 0 };

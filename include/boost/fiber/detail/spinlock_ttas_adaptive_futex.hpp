@@ -58,9 +58,9 @@ public:
         // after max. spins or collisions suspend via futex
         while ( retries++ < BOOST_FIBERS_RETRY_THRESHOLD) {
             // avoid using multiple pause instructions for a delay of a specific cycle count
-            // the delay of cpu_relax() (pause on Intel) depends on the processor family
+            // the delay of spin_wait_pause() (pause on Intel) depends on the processor family
             // the cycle count can not guaranteed from one system to the next
-            // -> check the shared variable 'value_' in between each cpu_relax() to prevent
+            // -> check the shared variable 'value_' in between each spin_wait_pause() to prevent
             //    unnecessarily long delays on some systems
             // test shared variable 'status_'
             // first access to 'value_' -> chache miss
@@ -75,7 +75,7 @@ public:
                     // the CPU is not under demand, parts of the pipeline are no longer being used
                     // -> reduces the power consumed by the CPU
                     // -> prevent pipeline stalls
-                    cpu_relax();
+                    spin_wait_pause();
                 } else if ( max_sleep_retries > retries) {
                     // std::this_thread::sleep_for( 0us) has a fairly long instruction path length,
                     // combined with an expensive ring3 to ring 0 transition costing about 1000 cycles
@@ -106,7 +106,7 @@ public:
                 for ( std::int32_t i = 0; i < z; ++i) {
                     // -> reduces the power consumed by the CPU
                     // -> prevent pipeline stalls
-                    cpu_relax();
+                    spin_wait_pause();
                 }
             } else {
                 // success, lock acquired
