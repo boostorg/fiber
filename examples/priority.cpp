@@ -7,7 +7,7 @@
 #include <condition_variable>
 #include <iostream>
 #include <mutex>
-#include <algorithm>                // std::find_if()
+#include <algorithm>                // std::find_if(), std::all_of()
 
 #include <boost/fiber/all.hpp>
 #include <boost/fiber/scheduler.hpp>
@@ -84,6 +84,11 @@ private:
     std::condition_variable     cnd_{};
     bool                        flag_{ false };
 
+    // the fiber that the library uses to manage the other fibers
+    static bool is_dispatcher( boost::fibers::context const& ctx) noexcept {
+        return ctx.is_context( boost::fibers::type::dispatcher_context);
+    }
+
 public:
     priority_scheduler() :
         rqueue_() {
@@ -95,21 +100,33 @@ public:
          method. This is how your scheduler receives notification of a
          fiber that has become ready to run. >>*/
     virtual void awakened( boost::fibers::context * ctx, priority_props & props) noexcept {
-        int ctx_priority = props.get_priority(); /*< `props` is the instance of
-                                                   priority_props associated
-                                                   with the passed fiber `ctx`. >*/
-        // With this scheduler, fibers with higher priority values are
-        // preferred over fibers with lower priority values. But fibers with
-        // equal priority values are processed in round-robin fashion. So when
-        // we're handed a new context*, put it at the end of the fibers
-        // with that same priority. In other words: search for the first fiber
-        // in the queue with LOWER priority, and insert before that one.
-        rqueue_t::iterator i( std::find_if( rqueue_.begin(), rqueue_.end(),
-            [ctx_priority,this]( boost::fibers::context & c)
-            { return properties( &c ).get_priority() < ctx_priority; }));
-        // Now, whether or not we found a fiber with lower priority,
-        // insert this new fiber here.
-        rqueue_.insert( i, * ctx);
+        if ( is_dispatcher( * ctx) ) { /*< The dispatcher fiber finds out which
+                                           fibers have to be resumed because of
+                                           a timeout or a notification by
+                                           another thread. If it had the lowest
+                                           priority, these fibers would wait as
+                                           long as other fibers are ready. >*/
+            // The dispatcher fiber always is the next one: it might make a
+            // fiber ready that has a higher priority than those in the queue.
+            rqueue_.push_front( * ctx);
+        } else {
+            int ctx_priority = props.get_priority(); /*< `props` is the instance of
+                                                       priority_props associated
+                                                       with the passed fiber `ctx`. >*/
+            // With this scheduler, fibers with higher priority values are
+            // preferred over fibers with lower priority values. But fibers with
+            // equal priority values are processed in round-robin fashion. So when
+            // we're handed a new context*, put it at the end of the fibers
+            // with that same priority. In other words: search for the first fiber
+            // in the queue with LOWER priority, and insert before that one.
+            rqueue_t::iterator i( std::find_if( rqueue_.begin(), rqueue_.end(),
+                [ctx_priority,this]( boost::fibers::context & c)
+                { return ! is_dispatcher( c) &&
+                         properties( &c ).get_priority() < ctx_priority; }));
+            // Now, whether or not we found a fiber with lower priority,
+            // insert this new fiber here.
+            rqueue_.insert( i, * ctx);
+        }
 //<-
 
         std::cout << "awakened(" << props.name << "): ";
@@ -135,9 +152,10 @@ public:
     }
 
     /*<< You must override [member_link algorithm_with_properties..has_ready_fibers]
-      to inform the fiber manager of the state of your ready queue. >>*/
+      to inform the fiber manager of the state of your ready queue. The dispatcher
+      fiber does not count, because it does not execute code of the application. >>*/
     virtual bool has_ready_fibers() const noexcept {
-        return ! rqueue_.empty();
+        return ! std::all_of( rqueue_.begin(), rqueue_.end(), is_dispatcher);
     }
 
     /*<< Overriding [member_link algorithm_with_properties..property_change]
@@ -338,7 +356,6 @@ int main( int argc, char *argv[]) {
         boost::fibers::fiber c( launch( [&barrier](){ barrier_fn( barrier); }, "c", 1) );
         boost::fibers::fiber a( launch( [&c,&barrier]() { change_fn( c, 3, barrier); }, "a", 3) );
         boost::fibers::fiber b( launch( [&barrier](){ barrier_fn( barrier); }, "b", 2) );
-        std::cout << "main: a.join()" << std::endl;
         std::cout << "main: a.join()" << std::endl;
         a.join();
         std::cout << "main: b.join()" << std::endl;

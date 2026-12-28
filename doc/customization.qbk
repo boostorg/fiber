@@ -77,6 +77,15 @@ algorithm_with_properties], specifying our custom property class
 
 [priority_scheduler]
 
+The fiber manager creates one additional fiber for each thread, the dispatcher
+fiber. It passes this fiber to `awakened()` like any other fiber. The dispatcher
+fiber makes sleeping fibers ready after their timeout has expired. It does the same
+with fibers that were notified by another thread, and it releases the stacks of
+terminated fibers. Therefore each scheduler has to resume it regularly, even if
+there are always other ready fibers. [class_link round_robin] resumes it when it is
+its turn. Our `priority_scheduler` prefers it to all other fibers, otherwise it could
+not take a fiber of high priority into account that has just finished sleeping.
+
 Our example `priority_scheduler` doesn't override [member_link
 algorithm_with_properties..new_properties]: we're content with
 allocating `priority_props` instances on the heap.

@@ -86,6 +86,10 @@ awakened, or it might have called [ns_function_link this_fiber..yield].]]
 [[Note:] [This method advises the scheduler to add fiber `f` to its collection
 of fibers ready to run. A typical scheduler implementation places `f` into a
 queue.]]
+[[Note:] [`f` might be the dispatcher fiber of the fiber manager, for which
+`f->is_context( type::dispatcher_context)` returns `true`. It resumes neither sleeping
+fibers nor fibers notified by another thread until `pick_next()` returns it.
+Therefore the scheduler must not put it off as long as other fibers are ready.]]
 [[See also:] [[class_link round_robin]]]
 ]
 
