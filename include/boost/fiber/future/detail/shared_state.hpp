@@ -47,6 +47,9 @@ protected:
 
     void mark_ready_and_notify_( std::unique_lock< mutex > & lk) noexcept {
         BOOST_ASSERT( lk.owns_lock() );
+        // As soon as the lock is released a waiting fiber can return and destroy the
+        // future and the promise, but waiters_ is still in use.
+        intrusive_ptr< shared_state_base > guard{ this };
         ready_ = true;
         lk.unlock();
         waiters_.notify_all();
