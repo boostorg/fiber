@@ -17,7 +17,7 @@
 
 #include <boost/fiber/detail/config.hpp>
 #include <boost/fiber/detail/is_all_same.hpp>
-#include <boost/fiber/condition_variable.hpp>
+#include <boost/fiber/detail/one_shot_event.hpp>
 #include <boost/fiber/mutex.hpp>
 
 #ifdef BOOST_HAS_ABI_HEADERS
@@ -51,6 +51,8 @@ static void trampoline( hipStream_t st, hipError_t status, void * vp) {
 }
 #endif
 
+// A rendezvous lives on the stack of the waiting fiber. The fiber destroys it as soon as the
+// event has been signaled, therefore this has to be the last access of the callback.
 class single_stream_rendezvous {
 public:
     single_stream_rendezvous( hipStream_t st) :
@@ -62,52 +64,44 @@ public:
         hipError_t status = ::hipStreamAddCallback( st_, trampoline< single_stream_rendezvous >, this, flags);
 #endif
         if ( hipSuccess != status) {
-            status_ = status;
-            done_ = true;
+            // the callback will not be executed
+            notify( st_, status);
         }
     }
 
 #ifdef BOOST_FIBER_HIP_USE_LAUNCHHOSTFUNC
     void notify() noexcept {
-        std::unique_lock< mutex > lk{ mtx_ };
-        status_ = hipSuccess;
-        done_ = true;
-        lk.unlock();
-        cv_.notify_one();
-    }
-#else
-    void notify( hipStream_t, hipError_t status) noexcept {
-        std::unique_lock< mutex > lk{ mtx_ };
-        status_ = status;
-        done_ = true;
-        lk.unlock();
-        cv_.notify_one();
+        notify( st_, hipSuccess);
     }
 #endif
 
+    void notify( hipStream_t, hipError_t status) noexcept {
+        status_ = status;
+        event_.signal();
+    }
+
     std::tuple< hipStream_t, hipError_t > wait() {
-        std::unique_lock< mutex > lk{ mtx_ };
-        cv_.wait( lk, [this]{ return done_; });
+        event_.wait();
         return std::make_tuple( st_, status_);
     }
 
 private:
-    mutex               mtx_{};
-    condition_variable  cv_{};
-    hipStream_t         st_{};
-    hipError_t          status_{ hipErrorUnknown };
-    bool                done_{ false };
+    boost::fibers::detail::one_shot_event   event_{};
+    hipStream_t                             st_{};
+    hipError_t                              status_{ hipErrorUnknown };
 };
 
 class many_streams_rendezvous {
 public:
     many_streams_rendezvous( std::initializer_list< hipStream_t > l) :
             stx_{ l } {
-        results_.reserve( stx_.size() );
+        // callbacks remove their stream from stx_ while this loop launches the others
+        const std::vector< hipStream_t > stx( stx_.begin(), stx_.end() );
+        results_.reserve( stx.size() );
 #ifdef BOOST_FIBER_HIP_USE_LAUNCHHOSTFUNC
-        hostfunc_ctx_.reserve( stx_.size() );
+        hostfunc_ctx_.reserve( stx.size() );
 #endif
-        for ( hipStream_t st : stx_) {
+        for ( hipStream_t st : stx) {
 #ifdef BOOST_FIBER_HIP_USE_LAUNCHHOSTFUNC
             hostfunc_ctx_.push_back( hostfunc_context{ this, st } );
             hipError_t status = ::hipLaunchHostFunc( st, trampoline< hostfunc_context >, & hostfunc_ctx_.back() );
@@ -116,9 +110,8 @@ public:
             hipError_t status = ::hipStreamAddCallback( st, trampoline< many_streams_rendezvous >, this, flags);
 #endif
             if ( hipSuccess != status) {
-                std::unique_lock< mutex > lk{ mtx_ };
-                stx_.erase( st);
-                results_.push_back( std::make_tuple( st, status) );
+                // the callback will not be executed
+                notify( st, status);
             }
         }
     }
@@ -127,15 +120,15 @@ public:
         std::unique_lock< mutex > lk{ mtx_ };
         stx_.erase( st);
         results_.push_back( std::make_tuple( st, status) );
-        if ( stx_.empty() ) {
-            lk.unlock();
-            cv_.notify_one();
+        const bool last = stx_.empty();
+        lk.unlock();
+        if ( last) {
+            event_.signal();
         }
     }
 
     std::vector< std::tuple< hipStream_t, hipError_t > > wait() {
-        std::unique_lock< mutex > lk{ mtx_ };
-        cv_.wait( lk, [this]{ return stx_.empty(); });
+        event_.wait();
         return results_;
     }
 
@@ -150,8 +143,8 @@ private:
         }
     };
 #endif
+    boost::fibers::detail::one_shot_event                   event_{};
     mutex                                                   mtx_{};
-    condition_variable                                      cv_{};
     std::set< hipStream_t >                                 stx_;
     std::vector< std::tuple< hipStream_t, hipError_t > >    results_;
 #ifdef BOOST_FIBER_HIP_USE_LAUNCHHOSTFUNC

@@ -15,9 +15,11 @@
 
 #include <cuda_runtime_api.h>
 
+#include <boost/core/ignore_unused.hpp>
+
 #include <boost/fiber/detail/config.hpp>
 #include <boost/fiber/detail/is_all_same.hpp>
-#include <boost/fiber/condition_variable.hpp>
+#include <boost/fiber/detail/one_shot_event.hpp>
 #include <boost/fiber/mutex.hpp>
 
 #ifdef BOOST_HAS_ABI_HEADERS
@@ -56,6 +58,8 @@ static void CUDART_CB trampoline( cudaStream_t st, cudaError_t status, void * vp
 }
 #endif
 
+// A rendezvous lives on the stack of the waiting fiber. The fiber destroys it as soon as the
+// event has been signaled, therefore this has to be the last access of the callback.
 class single_stream_rendezvous {
 public:
     single_stream_rendezvous( unsigned int sync_mode, cudaStream_t st) :
@@ -72,52 +76,44 @@ public:
         cudaError_t status = ::cudaStreamAddCallback( st_, trampoline< single_stream_rendezvous >, this, flags);
 #endif
         if ( cudaSuccess != status) {
-            status_ = status;
-            done_ = true;
+            // the callback will not be executed
+            notify( st_, status);
         }
     }
 
 #ifdef BOOST_FIBER_CUDA_USE_LAUNCHHOSTFUNC
     void notify() noexcept {
-        std::unique_lock< mutex > lk{ mtx_ };
-        status_ = cudaSuccess;
-        done_ = true;
-        lk.unlock();
-        cv_.notify_one();
-    }
-#else
-    void notify( cudaStream_t, cudaError_t status) noexcept {
-        std::unique_lock< mutex > lk{ mtx_ };
-        status_ = status;
-        done_ = true;
-        lk.unlock();
-        cv_.notify_one();
+        notify( st_, cudaSuccess);
     }
 #endif
 
+    void notify( cudaStream_t, cudaError_t status) noexcept {
+        status_ = status;
+        event_.signal();
+    }
+
     std::tuple< cudaStream_t, cudaError_t > wait() {
-        std::unique_lock< mutex > lk{ mtx_ };
-        cv_.wait( lk, [this]{ return done_; });
+        event_.wait();
         return std::make_tuple( st_, status_);
     }
 
 private:
-    mutex               mtx_{};
-    condition_variable  cv_{};
-    cudaStream_t        st_{};
-    cudaError_t         status_{ cudaErrorUnknown };
-    bool                done_{ false };
+    boost::fibers::detail::one_shot_event   event_{};
+    cudaStream_t                            st_{};
+    cudaError_t                             status_{ cudaErrorUnknown };
 };
 
 class many_streams_rendezvous {
 public:
     many_streams_rendezvous( unsigned int sync_mode, std::initializer_list< cudaStream_t > l) :
             stx_{ l } {
-        results_.reserve( stx_.size() );
+        // callbacks remove their stream from stx_ while this loop launches the others
+        const std::vector< cudaStream_t > stx( stx_.begin(), stx_.end() );
+        results_.reserve( stx.size() );
 #ifdef BOOST_FIBER_CUDA_USE_LAUNCHHOSTFUNC
-        hostfunc_ctx_.reserve( stx_.size() );
+        hostfunc_ctx_.reserve( stx.size() );
 #endif
-        for ( cudaStream_t st : stx_) {
+        for ( cudaStream_t st : stx) {
 #if BOOST_FIBER_CUDA_USE_LAUNCHHOSTFUNC == 2
             hostfunc_ctx_.push_back( hostfunc_context{ this, st } );
             cudaError_t status = ::cudaLaunchHostFunc_v2( st, trampoline< hostfunc_context >, & hostfunc_ctx_.back(), sync_mode);
@@ -131,9 +127,8 @@ public:
             cudaError_t status = ::cudaStreamAddCallback( st, trampoline< many_streams_rendezvous >, this, flags);
 #endif
             if ( cudaSuccess != status) {
-                std::unique_lock< mutex > lk{ mtx_ };
-                stx_.erase( st);
-                results_.push_back( std::make_tuple( st, status) );
+                // the callback will not be executed
+                notify( st, status);
             }
         }
     }
@@ -142,15 +137,15 @@ public:
         std::unique_lock< mutex > lk{ mtx_ };
         stx_.erase( st);
         results_.push_back( std::make_tuple( st, status) );
-        if ( stx_.empty() ) {
-            lk.unlock();
-            cv_.notify_one();
+        const bool last = stx_.empty();
+        lk.unlock();
+        if ( last) {
+            event_.signal();
         }
     }
 
     std::vector< std::tuple< cudaStream_t, cudaError_t > > wait() {
-        std::unique_lock< mutex > lk{ mtx_ };
-        cv_.wait( lk, [this]{ return stx_.empty(); });
+        event_.wait();
         return results_;
     }
 
@@ -165,8 +160,8 @@ private:
         }
     };
 #endif
+    boost::fibers::detail::one_shot_event                   event_{};
     mutex                                                   mtx_{};
-    condition_variable                                      cv_{};
     std::set< cudaStream_t >                                stx_;
     std::vector< std::tuple< cudaStream_t, cudaError_t > >  results_;
 #ifdef BOOST_FIBER_CUDA_USE_LAUNCHHOSTFUNC
@@ -186,19 +181,20 @@ std::tuple< cudaStream_t, cudaError_t > waitfor_all(unsigned int sync_mode, cuda
 
 inline
 std::tuple< cudaStream_t, cudaError_t > waitfor_all( cudaStream_t st) {
-    return waitfor_all( 0, st);
+    return waitfor_all( 0u, st);
 }
 
 template< typename ... STP >
 std::vector< std::tuple< cudaStream_t, cudaError_t > > waitfor_all( unsigned int sync_mode, cudaStream_t st0, STP ... stx) {
     static_assert( boost::fibers::detail::is_all_same< cudaStream_t, STP ...>::value, "all arguments must be of type `CUstream*`.");
-    detail::many_streams_rendezvous rendezvous{ sync_mode, st0, stx ... };
+    detail::many_streams_rendezvous rendezvous{ sync_mode, { st0, stx ... } };
     return rendezvous.wait();
 }
 
 template< typename ... STP >
 std::vector< std::tuple< cudaStream_t, cudaError_t > > waitfor_all( cudaStream_t st0, STP ... stx) {
-    return waitfor_all( 0, st0, stx ...);
+    // not 0: it could be converted to cudaStream_t too, the call would be ambiguous
+    return waitfor_all( 0u, st0, stx ...);
 }
 
 }}}
