@@ -25,7 +25,9 @@
 namespace boost {
 namespace fibers {
 
-class fiber_error : public std::system_error {
+// The exceptions are thrown by the library and caught by the application: their type_info must
+// be unique in a program that uses a shared library.
+class BOOST_SYMBOL_VISIBLE fiber_error : public std::system_error {
 public:
     explicit fiber_error( std::error_code ec) :
         std::system_error{ ec } {
@@ -42,7 +44,7 @@ public:
     ~fiber_error() override = default;
 };
 
-class lock_error : public fiber_error {
+class BOOST_SYMBOL_VISIBLE lock_error : public fiber_error {
 public:
     explicit lock_error( std::error_code ec) :
         fiber_error{ ec } {
@@ -96,49 +98,49 @@ using boost::fibers::make_error_condition;
 namespace boost {
 namespace fibers {
 
-class future_error : public fiber_error {
+class BOOST_SYMBOL_VISIBLE future_error : public fiber_error {
 public:
     explicit future_error( std::error_code ec) :
         fiber_error{ ec } {
     }
 };
 
-class future_uninitialized : public future_error {
+class BOOST_SYMBOL_VISIBLE future_uninitialized : public future_error {
 public:
     future_uninitialized() :
         future_error{ make_error_code( future_errc::no_state) } {
     }
 };
 
-class future_already_retrieved : public future_error {
+class BOOST_SYMBOL_VISIBLE future_already_retrieved : public future_error {
 public:
     future_already_retrieved() :
         future_error{ make_error_code( future_errc::future_already_retrieved) } {
     }
 };
 
-class broken_promise : public future_error {
+class BOOST_SYMBOL_VISIBLE broken_promise : public future_error {
 public:
     broken_promise() :
         future_error{ make_error_code( future_errc::broken_promise) } {
     }
 };
 
-class promise_already_satisfied : public future_error {
+class BOOST_SYMBOL_VISIBLE promise_already_satisfied : public future_error {
 public:
     promise_already_satisfied() :
         future_error{ make_error_code( future_errc::promise_already_satisfied) } {
     }
 };
 
-class promise_uninitialized : public future_error {
+class BOOST_SYMBOL_VISIBLE promise_uninitialized : public future_error {
 public:
     promise_uninitialized() :
         future_error{ make_error_code( future_errc::no_state) } {
     }
 };
 
-class packaged_task_uninitialized : public future_error {
+class BOOST_SYMBOL_VISIBLE packaged_task_uninitialized : public future_error {
 public:
     packaged_task_uninitialized() :
         future_error{ make_error_code( future_errc::no_state) } {

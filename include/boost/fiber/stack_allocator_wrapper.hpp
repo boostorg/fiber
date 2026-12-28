@@ -2,6 +2,7 @@
 #define BOOST_FIBERS_STACK_ALLOCATOR_WRAPPER_H
 
 #include <memory>
+#include <utility>
 
 #include <boost/fiber/detail/config.hpp>
 #include <boost/context/stack_context.hpp>
@@ -28,8 +29,9 @@ public:
     virtual void deallocate(boost::context::stack_context& sctx) = 0;
 };
 
+// instantiated by the application, not exported by the library
 template< typename StackAllocator >
-class BOOST_FIBERS_DECL polymorphic_stack_allocator_impl final : public polymorphic_stack_allocator_base {
+class polymorphic_stack_allocator_impl final : public polymorphic_stack_allocator_base {
 public:
     template<typename ... Args >
     polymorphic_stack_allocator_impl( Args && ... args )

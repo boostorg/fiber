@@ -614,7 +614,9 @@ namespace std {
 template <>
 struct hash< ::boost::fibers::context::id > {
     std::size_t
-    operator() ( ::boost::fibers::context::id const& id ) const noexcept;
+    operator() ( ::boost::fibers::context::id const& id ) const noexcept {
+        return std::hash< ::boost::fibers::context * >{}( id.impl_);
+    }
 };
 
 }
