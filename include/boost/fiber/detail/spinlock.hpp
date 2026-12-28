@@ -7,12 +7,14 @@
 #ifndef BOOST_FIBERS_SPINLOCK_H
 #define BOOST_FIBERS_SPINLOCK_H
 
+#include <mutex>
+
+#include <boost/assert.hpp>
 #include <boost/config.hpp>
 
 #include <boost/fiber/detail/config.hpp>
 
 #if !defined(BOOST_FIBERS_NO_ATOMICS) 
-# include <mutex>
 # include <boost/fiber/detail/spinlock_ttas_adaptive.hpp>
 # include <boost/fiber/detail/spinlock_ttas.hpp>
 # if defined(BOOST_FIBERS_HAS_FUTEX)
@@ -33,16 +35,34 @@ namespace fibers {
 namespace detail {
 
 #if defined(BOOST_FIBERS_NO_ATOMICS)
-struct spinlock {
-    constexpr spinlock() noexcept {}
-    void lock() noexcept {}
-    void unlock() noexcept {}
-};
+// Used by the fibers of one thread, therefore it is not atomic. The state is required,
+// because a fiber might be suspended while it owns the lock (see buffered_channel).
+class spinlock {
+private:
+    bool    locked_{ false };
 
-struct spinlock_lock {
-    constexpr spinlock_lock( spinlock &) noexcept {}
-    void lock() noexcept {}
-    void unlock() noexcept {}
+public:
+    spinlock() = default;
+
+    spinlock( spinlock const&) = delete;
+    spinlock & operator=( spinlock const&) = delete;
+
+    void lock() noexcept {
+        BOOST_ASSERT_MSG( ! locked_, "the owner is suspended");
+        locked_ = true;
+    }
+
+    BOOST_ATTRIBUTE_NODISCARD bool try_lock() noexcept {
+        if ( locked_) {
+            return false;
+        }
+        locked_ = true;
+        return true;
+    }
+
+    void unlock() noexcept {
+        locked_ = false;
+    }
 };
 #else
 # if defined(BOOST_FIBERS_SPINLOCK_STD_MUTEX)
@@ -72,8 +92,8 @@ using spinlock = spinlock_rtm< spinlock_ttas >;
 using spinlock = spinlock_ttas;
 #  endif
 # endif
-using spinlock_lock = std::unique_lock< spinlock >;
 #endif
+using spinlock_lock = std::unique_lock< spinlock >;
 
 }}}
 

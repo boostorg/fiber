@@ -1,7 +1,9 @@
 #ifndef BOOST_FIBERS_WAKER_H
 #define BOOST_FIBERS_WAKER_H
 
+#include <chrono>
 #include <cstddef>
+#include <utility>
 
 #include <boost/config.hpp>
 #include <boost/fiber/detail/config.hpp>

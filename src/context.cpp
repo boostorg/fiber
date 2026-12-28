@@ -150,7 +150,9 @@ context::~context() {
     // protect for concurrent access
     std::unique_lock< detail::spinlock > lk{ splk_ };
     BOOST_ASSERT( ! ready_is_linked() );
+#if ! defined(BOOST_FIBERS_NO_ATOMICS)
     BOOST_ASSERT( ! remote_ready_is_linked() );
+#endif
     BOOST_ASSERT( ! sleep_is_linked() );
     if ( is_context( type::dispatcher_context) ) {
         BOOST_ASSERT( nullptr == active() );
@@ -291,8 +293,16 @@ context::wait_until( std::chrono::steady_clock::time_point const& tp,
 
 bool context::claim(const size_t epoch) noexcept
 {
+#if ! defined(BOOST_FIBERS_NO_ATOMICS)
     size_t expected = epoch;
     return waker_epoch_.compare_exchange_strong(expected, epoch + 1, std::memory_order_acq_rel);
+#else
+    if ( epoch != waker_epoch_) {
+        return false;
+    }
+    ++waker_epoch_;
+    return true;
+#endif
 }
 
 bool context::wake(const size_t epoch) noexcept
@@ -378,10 +388,12 @@ context::ready_is_linked() const noexcept {
     return ready_hook_.is_linked();
 }
 
+#if ! defined(BOOST_FIBERS_NO_ATOMICS)
 bool
 context::remote_ready_is_linked() const noexcept {
     return remote_ready_hook_.is_linked();
 }
+#endif
 
 bool
 context::sleep_is_linked() const noexcept {
