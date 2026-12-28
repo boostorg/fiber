@@ -280,22 +280,21 @@ context::wait_until( std::chrono::steady_clock::time_point const& tp,
 }
 
 
-bool context::wake(const size_t epoch) noexcept
+bool context::claim(const size_t epoch) noexcept
 {
     size_t expected = epoch;
-    bool is_last_waker = waker_epoch_.compare_exchange_strong(expected, epoch + 1, std::memory_order_acq_rel);
-    if ( ! is_last_waker) {
+    return waker_epoch_.compare_exchange_strong(expected, epoch + 1, std::memory_order_acq_rel);
+}
+
+bool context::wake(const size_t epoch) noexcept
+{
+    if ( ! claim( epoch) ) {
         // waker_epoch_ has been incremented before, so consider this wake
         // operation as outdated and do nothing
         return false;
     }
 
-    BOOST_ASSERT( context::active() != this);
-    if ( context::active()->get_scheduler() == get_scheduler()) {
-        get_scheduler()->schedule( this);
-    } else {
-        get_scheduler()->schedule_from_remote( this);
-    }
+    context::active()->schedule( this);
     return true;
 }
 

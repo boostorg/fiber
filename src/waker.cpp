@@ -13,6 +13,21 @@ waker::wake() const noexcept {
     return ctx_->wake(epoch_);
 }
 
+bool
+waker::claim() const noexcept {
+    BOOST_ASSERT(epoch_ > 0);
+    BOOST_ASSERT(ctx_ != nullptr);
+
+    return ctx_->claim(epoch_);
+}
+
+void
+waker::schedule() const noexcept {
+    BOOST_ASSERT(ctx_ != nullptr);
+
+    context::active()->schedule(ctx_);
+}
+
 void
 wait_queue::suspend_and_wait( detail::spinlock_lock & lk, context * active_ctx) {
     waker_with_hook w{ active_ctx->create_waker() };

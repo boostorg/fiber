@@ -7,12 +7,10 @@
 #ifndef BOOST_FIBERS_UNBUFFERED_CHANNEL_H
 #define BOOST_FIBERS_UNBUFFERED_CHANNEL_H
 
-#include <atomic>
 #include <chrono>
-#include <cstddef>
-#include <cstdint>
 #include <memory>
-#include <vector>
+#include <type_traits>
+#include <utility>
 
 #include <boost/config.hpp>
 
@@ -21,9 +19,6 @@
 #include <boost/fiber/detail/channel_iterator.hpp>
 #include <boost/fiber/detail/config.hpp>
 #include <boost/fiber/detail/convert.hpp>
-#if defined(BOOST_NO_CXX14_STD_EXCHANGE)
-#include <boost/fiber/detail/exchange.hpp>
-#endif
 #include <boost/fiber/detail/spinlock.hpp>
 #include <boost/fiber/exceptions.hpp>
 #include <boost/fiber/waker.hpp>
@@ -41,64 +36,128 @@ public:
     using value_type = typename std::remove_reference<T>::type;
 
 private:
+    // Lives on the stack of a producer. A consumer accesses it after it has claimed the
+    // producer: then neither a timeout nor close() can resume the producer.
     struct slot {
-        value_type  value;
-        waker       w;
+        value_type  *   value;
+        waker           w{};
+        bool            consumed{ false };
 
-        slot( value_type const& value_, waker && w) :
-            value{ value_ },
-            w{ std::move(w) } {
-        }
-
-        slot( value_type && value_, waker && w) :
-            value{ std::move( value_) },
-            w{ std::move(w) } {
+        explicit slot( value_type & value_) noexcept :
+            value{ std::addressof( value_) } {
         }
     };
 
-    // shared cacheline
-    std::atomic< slot * >       slot_{ nullptr };
-    // shared cacheline
-    std::atomic_bool            closed_{ false };
-    mutable detail::spinlock    splk_producers_{};
+    // resumes a claimed producer, even if the move operation of the value has thrown
+    struct resume_producer {
+        slot    *   s;
+
+        ~resume_producer() {
+            s->consumed = true;
+            // last access: the resumed producer destroys the slot
+            s->w.schedule();
+        }
+    };
+
+    // protects the other members, it is not owned while a value is moved
+    mutable detail::spinlock    splk_{};
     wait_queue                  waiting_producers_{};
-    mutable detail::spinlock    splk_consumers_{};
     wait_queue                  waiting_consumers_{};
-    char                        pad_[cacheline_length];
+    // the producer that waits for a consumer
+    slot                    *   slot_{ nullptr };
+    bool                        closed_{ false };
 
-    bool is_empty_() {
-        return nullptr == slot_.load( std::memory_order_acquire);
+    // a producer that waits for the slot can continue
+    void clear_slot_() noexcept {
+        slot_ = nullptr;
+        waiting_producers_.notify_one();
     }
 
-    bool try_push_( slot * own_slot) {
+    // the value is not modified unless it has been consumed
+    channel_op_status push_impl_(
+            value_type & value,
+            std::chrono::steady_clock::time_point const* timeout_time = nullptr) {
+        context * active_ctx = context::active();
+        slot s{ value };
+        detail::spinlock_lock lk{ splk_ };
+        while ( nullptr != slot_ && ! closed_) {
+            if ( nullptr == timeout_time) {
+                waiting_producers_.suspend_and_wait( lk, active_ctx);
+            } else if ( ! waiting_producers_.suspend_and_wait_until(
+                               lk, active_ctx, * timeout_time) ) {
+                return channel_op_status::timeout;
+            }
+            // resumed, slot maybe free
+            lk.lock();
+        }
+        if ( BOOST_UNLIKELY( closed_) ) {
+            return channel_op_status::closed;
+        }
+        slot_ = & s;
+        s.w = active_ctx->create_waker();
+        waiting_consumers_.notify_one();
+        // suspend till value has been consumed, lk is released after the context switch
+        if ( nullptr == timeout_time) {
+            active_ctx->suspend( lk);
+        } else if ( ! active_ctx->wait_until( * timeout_time, lk, waker( s.w) ) ) {
+            // not claimed by a consumer, but a consumer or close() might have
+            // removed the slot
+            lk.lock();
+            if ( & s == slot_) {
+                clear_slot_();
+            }
+            return channel_op_status::timeout;
+        }
+        // resumed by a consumer or by close()
+        return s.consumed
+            ? channel_op_status::success
+            : channel_op_status::closed;
+    }
+
+    // waits for a producer and claims it
+    channel_op_status claim_producer_(
+            slot * & s,
+            std::chrono::steady_clock::time_point const* timeout_time = nullptr) {
+        context * active_ctx = context::active();
+        detail::spinlock_lock lk{ splk_ };
         for (;;) {
-            slot * s = slot_.load( std::memory_order_acquire);
-            if ( nullptr == s) {
-                if ( ! slot_.compare_exchange_strong( s, own_slot, std::memory_order_acq_rel) ) {
-                    continue;
+            if ( nullptr != slot_) {
+                s = slot_;
+                // fails if the producer has timed out, but did not remove its slot yet
+                const bool claimed = s->w.claim();
+                clear_slot_();
+                if ( claimed) {
+                    return channel_op_status::success;
                 }
-                return true;
             }
-            return false;
+            if ( BOOST_UNLIKELY( closed_) ) {
+                return channel_op_status::closed;
+            }
+            if ( nullptr == timeout_time) {
+                waiting_consumers_.suspend_and_wait( lk, active_ctx);
+            } else if ( ! waiting_consumers_.suspend_and_wait_until(
+                               lk, active_ctx, * timeout_time) ) {
+                return channel_op_status::timeout;
+            }
+            // resumed, slot maybe set
+            lk.lock();
         }
     }
 
-    slot * try_pop_() {
-        slot * nil_slot = nullptr;
-        for (;;) {
-            slot * s = slot_.load( std::memory_order_acquire);
-            if ( nullptr != s) {
-                if ( ! slot_.compare_exchange_strong( s, nil_slot, std::memory_order_acq_rel) ) {
-                    continue;}
-            }
-            return s;
+    channel_op_status pop_impl_(
+            value_type & value,
+            std::chrono::steady_clock::time_point const* timeout_time = nullptr) {
+        slot * s = nullptr;
+        const channel_op_status status = claim_producer_( s, timeout_time);
+        if ( channel_op_status::success == status) {
+            resume_producer guard{ s };
+            value = std::move( * s->value);
         }
+        return status;
     }
 
 public:
-    unbuffered_channel() : // non-default constructor to avoid bug in gcc 4.8
-        slot_( nullptr),
-        closed_( false) {}
+    unbuffered_channel() = default;
 
     ~unbuffered_channel() {
         close();
@@ -108,91 +167,32 @@ public:
     unbuffered_channel & operator=( unbuffered_channel const&) = delete;
 
     bool is_closed() const noexcept {
-        return closed_.load( std::memory_order_acquire);
+        detail::spinlock_lock lk{ splk_ };
+        return closed_;
     }
 
     void close() noexcept {
-        // set flag
-        if ( ! closed_.exchange( true, std::memory_order_acquire) ) {
-            // notify current waiting  
-            slot * s = slot_.load( std::memory_order_acquire);
-            if ( nullptr != s) {
-                // notify context
+        detail::spinlock_lock lk{ splk_ };
+        if ( ! closed_) {
+            closed_ = true;
+            if ( nullptr != slot_) {
+                // the slot is destroyed as soon as its producer is resumed
+                slot * s = slot_;
+                slot_ = nullptr;
                 s->w.wake();
             }
-            detail::spinlock_lock lk1{ splk_producers_ };
             waiting_producers_.notify_all();
-
-            detail::spinlock_lock lk2{ splk_consumers_ };
             waiting_consumers_.notify_all();
         }
     }
 
     channel_op_status push( value_type const& value) {
-        context * active_ctx = context::active();
-        slot s{ value, {} };
-        for (;;) {
-            if ( BOOST_UNLIKELY( is_closed() ) ) {
-                return channel_op_status::closed;
-            }
-            s.w = active_ctx->create_waker();
-            if ( try_push_( & s) ) {
-                detail::spinlock_lock lk{ splk_consumers_ };
-                waiting_consumers_.notify_one();
-                // suspend till value has been consumed
-                active_ctx->suspend( lk);
-                // resumed
-                if ( BOOST_UNLIKELY( is_closed() ) ) {
-                    // channel was closed before value was consumed
-                    return channel_op_status::closed;
-                }
-                // value has been consumed
-                return channel_op_status::success;
-            }
-            detail::spinlock_lock lk{ splk_producers_ };
-            if ( BOOST_UNLIKELY( is_closed() ) ) {
-                return channel_op_status::closed;
-            }
-            if ( is_empty_() ) {
-                continue;
-            }
-
-            waiting_producers_.suspend_and_wait( lk, active_ctx);
-            // resumed, slot maybe free
-        }
+        value_type copy( value);
+        return push_impl_( copy);
     }
 
     channel_op_status push( value_type && value) {
-        context * active_ctx = context::active();
-        slot s{ std::move( value), {} };
-        for (;;) {
-            if ( BOOST_UNLIKELY( is_closed() ) ) {
-                return channel_op_status::closed;
-            }
-            s.w = active_ctx->create_waker();
-            if ( try_push_( & s) ) {
-                detail::spinlock_lock lk{ splk_consumers_ };
-                waiting_consumers_.notify_one();
-                // suspend till value has been consumed
-                active_ctx->suspend( lk);
-                // resumed
-                if ( BOOST_UNLIKELY( is_closed() ) ) {
-                    // channel was closed before value was consumed
-                    return channel_op_status::closed;
-                }
-                // value has been consumed
-                return channel_op_status::success;
-            }
-            detail::spinlock_lock lk{ splk_producers_ };
-            if ( BOOST_UNLIKELY( is_closed() ) ) {
-                return channel_op_status::closed;
-            }
-            if ( is_empty_() ) {
-                continue;
-            }
-            waiting_producers_.suspend_and_wait( lk, active_ctx);
-            // resumed, slot maybe free
-        }
+        return push_impl_( value);
     }
 
     template< typename Rep, typename Period >
@@ -204,153 +204,37 @@ public:
     template< typename Rep, typename Period >
     channel_op_status push_wait_for( value_type && value,
                                      std::chrono::duration< Rep, Period > const& timeout_duration) {
-        return push_wait_until( std::forward< value_type >( value), detail::convert( timeout_duration) );
+        return push_wait_until( std::move( value), detail::convert( timeout_duration) );
     }
 
     template< typename Clock, typename Duration >
     channel_op_status push_wait_until( value_type const& value,
                                        std::chrono::time_point< Clock, Duration > const& timeout_time_) {
-        context * active_ctx = context::active();
-        slot s{ value, {} };
         std::chrono::steady_clock::time_point timeout_time = detail::convert( timeout_time_);
-        for (;;) {
-            if ( BOOST_UNLIKELY( is_closed() ) ) {
-                return channel_op_status::closed;
-            }
-            s.w = active_ctx->create_waker();
-            if ( try_push_( & s) ) {
-                detail::spinlock_lock lk{ splk_consumers_ };
-                waiting_consumers_.notify_one();
-                // suspend this producer
-                if ( ! active_ctx->wait_until(timeout_time, lk, waker(s.w))) {
-                    // clear slot
-                    slot * nil_slot = nullptr, * own_slot = & s;
-                    slot_.compare_exchange_strong( own_slot, nil_slot, std::memory_order_acq_rel);
-                    // resumed, value has not been consumed
-                    return channel_op_status::timeout;
-                }
-                // resumed
-                if ( BOOST_UNLIKELY( is_closed() ) ) {
-                    // channel was closed before value was consumed
-                    return channel_op_status::closed;
-                }
-                // value has been consumed
-                return channel_op_status::success;
-            }
-            detail::spinlock_lock lk{ splk_producers_ };
-            if ( BOOST_UNLIKELY( is_closed() ) ) {
-                return channel_op_status::closed;
-            }
-            if ( is_empty_() ) {
-                continue;
-            }
-
-            if (! waiting_producers_.suspend_and_wait_until( lk, active_ctx, timeout_time))
-            {
-                return channel_op_status::timeout;
-            }
-            // resumed, slot maybe free
-        }
+        value_type copy( value);
+        return push_impl_( copy, & timeout_time);
     }
 
     template< typename Clock, typename Duration >
     channel_op_status push_wait_until( value_type && value,
                                        std::chrono::time_point< Clock, Duration > const& timeout_time_) {
-        context * active_ctx = context::active();
-        slot s{ std::move( value), {} };
         std::chrono::steady_clock::time_point timeout_time = detail::convert( timeout_time_);
-        for (;;) {
-            if ( BOOST_UNLIKELY( is_closed() ) ) {
-                return channel_op_status::closed;
-            }
-            s.w = active_ctx->create_waker();
-            if ( try_push_( & s) ) {
-                detail::spinlock_lock lk{ splk_consumers_ };
-                waiting_consumers_.notify_one();
-                // suspend this producer
-                if ( ! active_ctx->wait_until(timeout_time, lk, waker(s.w))) {
-                    // clear slot
-                    slot * nil_slot = nullptr, * own_slot = & s;
-                    slot_.compare_exchange_strong( own_slot, nil_slot, std::memory_order_acq_rel);
-                    // resumed, value has not been consumed
-                    return channel_op_status::timeout;
-                }
-                // resumed
-                if ( BOOST_UNLIKELY( is_closed() ) ) {
-                    // channel was closed before value was consumed
-                    return channel_op_status::closed;
-                }
-                // value has been consumed
-                return channel_op_status::success;
-            }
-            detail::spinlock_lock lk{ splk_producers_ };
-            if ( BOOST_UNLIKELY( is_closed() ) ) {
-                return channel_op_status::closed;
-            }
-            if ( is_empty_() ) {
-                continue;
-            }
-            if (! waiting_producers_.suspend_and_wait_until( lk, active_ctx, timeout_time))
-            {
-                return channel_op_status::timeout;
-            }
-            // resumed, slot maybe free
-        }
+        return push_impl_( value, & timeout_time);
     }
 
     channel_op_status pop( value_type & value) {
-        context * active_ctx = context::active();
-        slot * s = nullptr;
-        for (;;) {
-            if ( nullptr != ( s = try_pop_() ) ) {
-                {
-                    detail::spinlock_lock lk{ splk_producers_ };
-                    waiting_producers_.notify_one();
-                }
-                value = std::move( s->value);
-                // notify context
-                s->w.wake();
-                return channel_op_status::success;
-            }
-            detail::spinlock_lock lk{ splk_consumers_ };
-            if ( BOOST_UNLIKELY( is_closed() ) ) {
-                return channel_op_status::closed;
-            }
-            if ( ! is_empty_() ) {
-                continue;
-            }
-            waiting_consumers_.suspend_and_wait( lk, active_ctx);
-            // resumed, slot maybe set
-        }
+        return pop_impl_( value);
     }
 
     value_type value_pop() {
-        context * active_ctx = context::active();
         slot * s = nullptr;
-        for (;;) {
-            if ( nullptr != ( s = try_pop_() ) ) {
-                {
-                    detail::spinlock_lock lk{ splk_producers_ };
-                    waiting_producers_.notify_one();
-                }
-                // consume value
-                value_type value = std::move( s->value);
-                // notify context
-                s->w.wake();
-                return value;
-            }
-            detail::spinlock_lock lk{ splk_consumers_ };
-            if ( BOOST_UNLIKELY( is_closed() ) ) {
-                throw fiber_error{
-                        std::make_error_code( std::errc::operation_not_permitted),
-                        "boost fiber: channel is closed" };
-            }
-            if ( ! is_empty_() ) {
-                continue;
-            }
-            waiting_consumers_.suspend_and_wait( lk, active_ctx);
-            // resumed, slot maybe set
+        if ( BOOST_UNLIKELY( channel_op_status::success != claim_producer_( s) ) ) {
+            throw fiber_error{
+                    std::make_error_code( std::errc::operation_not_permitted),
+                    "boost fiber: channel is closed" };
         }
+        resume_producer guard{ s };
+        return std::move( * s->value);
     }
 
     template< typename Rep, typename Period >
@@ -362,32 +246,8 @@ public:
     template< typename Clock, typename Duration >
     channel_op_status pop_wait_until( value_type & value,
                                       std::chrono::time_point< Clock, Duration > const& timeout_time_) {
-        context * active_ctx = context::active();
-        slot * s = nullptr;
         std::chrono::steady_clock::time_point timeout_time = detail::convert( timeout_time_);
-        for (;;) {
-            if ( nullptr != ( s = try_pop_() ) ) {
-                {
-                    detail::spinlock_lock lk{ splk_producers_ };
-                    waiting_producers_.notify_one();
-                }
-                // consume value
-                value = std::move( s->value);
-                // notify context
-                s->w.wake();
-                return channel_op_status::success;
-            }
-            detail::spinlock_lock lk{ splk_consumers_ };
-            if ( BOOST_UNLIKELY( is_closed() ) ) {
-                return channel_op_status::closed;
-            }
-            if ( ! is_empty_() ) {
-                continue;
-            }
-            if ( ! waiting_consumers_.suspend_and_wait_until( lk, active_ctx, timeout_time)) {
-                return channel_op_status::timeout;
-            }
-        }
+        return pop_impl_( value, & timeout_time);
     }
 
     using iterator = detail::channel_iterator< unbuffered_channel >;

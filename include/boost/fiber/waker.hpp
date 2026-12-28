@@ -36,6 +36,11 @@ public:
     {}
 
     bool wake() const noexcept;
+
+    // wake() in two steps: after a successful claim() nobody else can wake the context,
+    // but the context remains suspended until the caller calls schedule()
+    bool claim() const noexcept;
+    void schedule() const noexcept;
 };
 
 

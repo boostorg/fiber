@@ -305,6 +305,10 @@ public:
 
     bool wake(const size_t) noexcept;
 
+    // first step of wake(): returns false if the epoch is outdated, otherwise the
+    // caller has to schedule *this
+    bool claim(const size_t) noexcept;
+
     waker create_waker() noexcept {
         // this operation makes all previously created wakers to be outdated
         return { this, ++waker_epoch_ };

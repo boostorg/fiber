@@ -31,7 +31,7 @@ The unbuffered channel acts as an `rendezvous point`.
         }
     }
 
-    channel_t chan{ 1 };
+    channel_t chan;
     boost::fibers::fiber f1( std::bind( send, std::ref( chan) ) );
     boost::fibers::fiber f2( std::bind( recv, std::ref( chan) ) );
 
@@ -135,16 +135,19 @@ Range-for syntax is supported:
 [[Effects:] [Deactivates the channel. No values can be put after calling
 `this->close()`. Fibers blocked in `this->pop()`, `this->pop_wait_for()`
 or `this->pop_wait_until()` will return `closed`. Fibers blocked in
-`this->value_pop()` will receive an exception.]]
+`this->value_pop()` will receive an exception. Fibers blocked in
+`this->push()`, `this->push_wait_for()` or `this->push_wait_until()` will
+return `closed`, their values are not received by another fiber.]]
 [[Throws:] [Nothing.]]
 [[Note:] [`close()` is like closing a pipe. It informs waiting consumers
 that no more values will arrive.]]
 ]
 
-[template unbuffered_channel_push_effects[enqueues] If channel is closed, returns
-`closed`. [enqueues] the value in the channel, wakes up a fiber
+[template unbuffered_channel_push_effects[offers] If channel is closed, returns
+`closed`. [offers] the value to other fibers, wakes up a fiber
 blocked on `this->pop()`, `this->value_pop()`, `this->pop_wait_for()` or
-`this->pop_wait_until()` and returns `success`.]
+`this->pop_wait_until()` and blocks until a fiber has received the value (return
+value `success`) or the channel gets `close()`d (return value `closed`).]
 
 [member_heading unbuffered_channel..push]
 
@@ -152,8 +155,11 @@ blocked on `this->pop()`, `this->value_pop()`, `this->pop_wait_for()` or
         channel_op_status push( value_type && va);
 
 [variablelist
-[[Effects:] [[unbuffered_channel_push_effects Otherwise enqueues]]]
-[[Throws:] [Exceptions thrown by copy- or move-operations.]]
+[[Effects:] [[unbuffered_channel_push_effects Otherwise offers]]]
+[[Throws:] [The `const&` overload: exceptions thrown by the copy-operation.]]
+[[Note:] [`va` is not modified if the return value is not `success`. This applies
+to `push_wait_for()` and `push_wait_until()` too, which return `timeout` if the
+value was not received in time.]]
 ]
 
 [template unbuffered_channel_pop[cls unblocking]
