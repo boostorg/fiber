@@ -23,7 +23,6 @@
 #include <boost/assert.hpp>
 #include <boost/config.hpp>
 #include <boost/core/launder.hpp>
-#include <boost/fiber/detail/config.hpp>
 
 enum class channel_op_status {
     success = 0,
@@ -41,7 +40,7 @@ public:
 private:
     typedef unsigned char storage_type[sizeof(T)];
 
-    struct alignas(cache_alignment) slot {
+    struct slot {
         std::atomic< std::size_t >  cycle{ 0 };
         alignas(T) storage_type     storage{};
 
@@ -54,20 +53,15 @@ private:
         slot() = default;
     };
 
-    // producer cacheline
-    alignas(cache_alignment) std::atomic< std::size_t >     producer_idx_{ 0 };
-    // consumer cacheline
-    alignas(cache_alignment) std::atomic< std::size_t >     consumer_idx_{ 0 };
-    // shared write cacheline
-    alignas(cache_alignment) std::atomic_bool               closed_{ false };
-    mutable std::mutex                                      mtx_{};
-    std::condition_variable                                 not_full_cnd_{};
-    std::condition_variable                                 not_empty_cnd_{};
-    // shared read cacheline
-    alignas(cache_alignment) slot                        *  slots_{ nullptr };
-    std::size_t                                             capacity_;
-    char                                                    pad_[cacheline_length];
-    std::size_t                                             waiting_consumer_{ 0 };
+    std::atomic< std::size_t >      producer_idx_{ 0 };
+    std::atomic< std::size_t >      consumer_idx_{ 0 };
+    std::atomic_bool                closed_{ false };
+    mutable std::mutex              mtx_{};
+    std::condition_variable         not_full_cnd_{};
+    std::condition_variable         not_empty_cnd_{};
+    slot                        *   slots_{ nullptr };
+    std::size_t                     capacity_;
+    std::size_t                     waiting_consumer_{ 0 };
 
     bool is_full_() {
         std::size_t idx{ producer_idx_.load( std::memory_order_relaxed) };
@@ -176,30 +170,20 @@ public:
     }
 
     channel_op_status push( value_type const& value) {
+        // The consumer might destroy the channel as soon as it has got the last value. The
+        // destructor waits until the producer has released the lock.
+        std::unique_lock< std::mutex > lk{ mtx_ };
         for (;;) {
             if ( is_closed() ) {
                 return channel_op_status::closed;
             }
-            channel_op_status status{ try_push_( value) };
-            if ( channel_op_status::success == status) {
-                std::unique_lock< std::mutex > lk{ mtx_ };
+            if ( channel_op_status::success == try_push_( value) ) {
                 if ( 0 < waiting_consumer_) {
                     not_empty_cnd_.notify_one();
                 }
-                return status;
-            } else if ( channel_op_status::full == status) {
-                std::unique_lock< std::mutex > lk{ mtx_ };
-                if ( is_closed() ) {
-                    return channel_op_status::closed;
-                }
-                if ( ! is_full_() ) {
-                    continue;
-                }
-                not_full_cnd_.wait( lk, [this]{ return is_closed() || ! is_full_(); });
-            } else {
-                BOOST_ASSERT( channel_op_status::closed == status);
-                return status;
+                return channel_op_status::success;
             }
+            not_full_cnd_.wait( lk, [this]{ return is_closed() || ! is_full_(); });
         }
     }
 
@@ -207,25 +191,22 @@ public:
         for (;;) {
             slot * s{ nullptr };
             std::size_t idx{ 0 };
-            channel_op_status status{ try_value_pop_( s, idx) };
-            if ( channel_op_status::success == status) {
-                value_type value{ std::move( * s->get_value_ptr_() ) };
+            if ( channel_op_status::success == try_value_pop_( s, idx) ) {
+                value_type * p{ s->get_value_ptr_() };
+                value_type value{ std::move( * p) };
+                p->~value_type();
                 s->cycle.store( idx + capacity_, std::memory_order_release);
+                // a producer that waits has checked the condition while it owned the lock
+                std::unique_lock< std::mutex > lk{ mtx_ };
                 not_full_cnd_.notify_one();
                 return value;
-            } else if ( channel_op_status::empty == status) {
-                std::unique_lock< std::mutex > lk{ mtx_ };
-                ++waiting_consumer_;
-                if ( is_closed() ) {
-                    throw std::runtime_error{ "boost fiber: channel is closed" };
-                }
-                if ( ! is_empty_() ) {
-                    continue;
-                }
-                not_empty_cnd_.wait( lk, [this](){ return is_closed() || ! is_empty_(); });
-                --waiting_consumer_;
-            } else {
-                BOOST_ASSERT( channel_op_status::closed == status);
+            }
+            std::unique_lock< std::mutex > lk{ mtx_ };
+            ++waiting_consumer_;
+            not_empty_cnd_.wait( lk, [this](){ return is_closed() || ! is_empty_(); });
+            --waiting_consumer_;
+            // another consumer might have got the value
+            if ( is_closed() && is_empty_() ) {
                 throw std::runtime_error{ "boost fiber: channel is closed" };
             }
         }

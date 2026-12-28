@@ -11,6 +11,7 @@
 #include <vector>
 
 extern "C" {
+#include <limits.h>
 #include <pthread.h>
 #include <signal.h>
 }
@@ -39,21 +40,22 @@ void * skynet( void * vargs) {
         for ( std::size_t i = 0; i < args->div; ++i) {
             auto sub_num = args->num + i * args->size / args->div;
             auto sub_size = args->size / args->div;
-            auto size = 8 * 1024;
+            auto size = (std::max)( static_cast< std::size_t >( 8 * 1024), static_cast< std::size_t >( PTHREAD_STACK_MIN) );
             pthread_attr_t tattr;
             if ( 0 != ::pthread_attr_init( & tattr) ) {
-                std::runtime_error("pthread_attr_init() failed");
+                throw std::runtime_error("pthread_attr_init() failed");
             }
             if ( 0 != ::pthread_attr_setstacksize( & tattr, size) ) {
-                std::runtime_error("pthread_attr_setstacksize() failed");
+                throw std::runtime_error("pthread_attr_setstacksize() failed");
             }
             thread_args * targs = new thread_args{ rc, sub_num, sub_size, args->div }; 
             pthread_t tid; 
             if ( 0 != ::pthread_create( & tid, & tattr, & skynet, targs) ) {
-                std::runtime_error("pthread_create() failed");
+                throw std::runtime_error("pthread_create() failed");
             }
+            ::pthread_attr_destroy( & tattr);
             if ( 0 != ::pthread_detach( tid) ) {
-                std::runtime_error("pthread_detach() failed");
+                throw std::runtime_error("pthread_detach() failed");
             }
         }
         std::uint64_t sum{ 0 };
