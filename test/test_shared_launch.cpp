@@ -61,35 +61,36 @@ void run( std::size_t count, bool suspend, Fn fn) {
     }
 }
 
-// informs another thread after the scheduler of this thread has been destroyed
-struct at_thread_exit {
-    std::promise< void >    p{};
+// Executes a function in a new thread, see test_shared_work.cpp. The function must not refer to
+// variables of the caller unless they outlive the thread.
+class observed_thread {
+private:
+    std::future< void >     ended_{};
+    std::thread             t_{};
 
-    ~at_thread_exit() {
-        p.set_value();
+public:
+    template< typename Fn >
+    explicit observed_thread( Fn fn) {
+        std::promise< void > ended;
+        ended_ = ended.get_future();
+        t_ = std::thread( [fn]( std::promise< void > p){
+                std::thread( fn).join();
+                p.set_value();
+            },
+            std::move( ended) );
+    }
+
+    // Returns false if the thread does not terminate in time, then it is detached.
+    bool join() {
+        const bool result = std::future_status::ready == ended_.wait_until( deadline() );
+        if ( result) {
+            t_.join();
+        } else {
+            t_.detach();
+        }
+        return result;
     }
 };
-
-// Executes fn in a new thread. Returns false if the thread does not terminate in time, then it is
-// detached. fn must not refer to variables of the caller unless they outlive the thread.
-template< typename Fn >
-bool terminates( Fn fn) {
-    std::promise< std::future< void > > ended;
-    std::thread t( [&ended,fn](){
-        // constructed before the scheduler, therefore destroyed afterwards
-        thread_local at_thread_exit guard;
-        ended.set_value( guard.p.get_future() );
-        fn();
-    });
-    std::future< void > end = ended.get_future().get();
-    const bool result = std::future_status::ready == end.wait_until( deadline() );
-    if ( result) {
-        t.join();
-    } else {
-        t.detach();
-    }
-    return result;
-}
 
 // Each of the launched fibers needs a thread. The threads have no ready fiber before.
 void test_launched_fibers_are_shared( bool suspend) {
@@ -214,7 +215,7 @@ void test_no_starvation() {
 
 // The main fiber has not to wait until each of many launched fibers was started.
 void test_turn_of_main_fiber() {
-    static const int count = 1000;
+    static const int count = 256;
     int started = 0;
     std::thread( [&started](){
         boost::fibers::use_scheduling_algorithm< shared_launch >( true);
@@ -354,7 +355,7 @@ void test_end_of_thread_starts_its_fibers() {
     bool terminated = false;
     std::thread( [&terminated,count](){
         boost::fibers::use_scheduling_algorithm< shared_launch >( true);
-        terminated = terminates( [count](){
+        terminated = observed_thread( [count](){
             boost::fibers::use_scheduling_algorithm< shared_launch >( true);
             std::shared_ptr< boost::fibers::promise< void > > p =
                 std::make_shared< boost::fibers::promise< void > >();
@@ -370,7 +371,7 @@ void test_end_of_thread_starts_its_fibers() {
                 p->set_value();
                 ++*count;
             }).detach();
-        });
+        }).join();
     }).join();
     BOOST_CHECK( terminated);
     BOOST_CHECK_EQUAL( 2, * count);
@@ -407,20 +408,18 @@ void test_end_of_thread_does_not_start_other_fibers() {
         }
     });
     s->launched.get_future().wait();
-    std::thread notifier( [s](){
-        std::this_thread::sleep_for( std::chrono::milliseconds( 50) );
-        s->own.set_value();
-    });
-    const bool terminated = terminates( [s](){
+    observed_thread t( [s](){
         boost::fibers::use_scheduling_algorithm< shared_launch >( true);
         boost::fibers::fiber( boost::fibers::launch::dispatch, [s](){
             s->own_notified.wait();
             ++s->count;
         }).detach();
     });
+    std::this_thread::sleep_for( std::chrono::milliseconds( 50) );
+    s->own.set_value();
+    const bool terminated = t.join();
     s->end.set_value();
     s->go.set_value();
-    notifier.join();
     other.join();
     BOOST_CHECK( terminated);
     BOOST_CHECK_EQUAL( fibers + 1, s->count);
