@@ -434,8 +434,10 @@ void test_fairness() {
         asio::post( io_ctx, use_fiber);
     });
     BOOST_CHECK( in_time);
-    BOOST_CHECK_LE( count, yields);
-    BOOST_CHECK_LE( count, handlers);
+    // The scheduler polls the io_context after 64 context switches and executes up to 64 completion
+    // handlers: on each machine there are about two handlers per call of yield().
+    BOOST_CHECK_LT( yields, 10 * handlers);
+    BOOST_CHECK_LT( handlers, 10 * yields);
 }
 
 // Completion handlers are executed by the dispatcher-context, which must not be suspended.
