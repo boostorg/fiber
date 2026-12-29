@@ -1403,6 +1403,30 @@ void test_replaced_algorithm_while_notified() {
     BOOST_CHECK_EQUAL( rounds * fibers, * count);
 }
 
+// The last member terminates and one of the remaining fibers replaces the algorithm: the thread
+// still has to execute the waiting fiber of the pool.
+void test_replaced_algorithm_at_end_of_last_thread() {
+    std::shared_ptr< std::atomic< int > > count = std::make_shared< std::atomic< int > >( 0);
+    const bool terminated = terminates( [count](){
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
+        std::shared_ptr< boost::fibers::promise< void > > p =
+            std::make_shared< boost::fibers::promise< void > >();
+        boost::fibers::shared_future< void > f = p->get_future().share();
+        boost::fibers::fiber( boost::fibers::launch::dispatch, [f,count](){
+            f.wait();
+            ++*count;
+        }).detach();
+        boost::fibers::fiber( boost::fibers::launch::post, [p,count](){
+            // the main fiber has ended
+            boost::fibers::use_scheduling_algorithm< boost::fibers::algo::round_robin >();
+            p->set_value();
+            ++*count;
+        }).detach();
+    });
+    BOOST_CHECK( terminated);
+    BOOST_CHECK_EQUAL( 2, * count);
+}
+
 // all kinds of waiting operations
 void test_stress() {
     constexpr int fibers = 32;
@@ -1515,6 +1539,7 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_wait_after_last_thread_was_relieved) );
     test->add( BOOST_TEST_CASE( & test_replaced_algorithm_with_deadlines) );
     test->add( BOOST_TEST_CASE( & test_replaced_algorithm_while_notified) );
+    test->add( BOOST_TEST_CASE( & test_replaced_algorithm_at_end_of_last_thread) );
     test->add( BOOST_TEST_CASE( & test_stress) );
 #endif
 

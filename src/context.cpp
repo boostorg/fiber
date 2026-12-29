@@ -122,9 +122,12 @@ struct context_initializer {
 thread_local context * context_initializer::active_{ nullptr };
 thread_local std::size_t context_initializer::counter_{ 0 };
 
+BOOST_NOINLINE
 bool context::initialize_thread(algo::algorithm::ptr_t algo, stack_allocator_wrapper&& salloc) noexcept
 {
-    if (context_initializer::counter_ == 0)
+    // Does this thread have a scheduler? counter_ is already zero while a terminating thread
+    // executes its remaining fibers.
+    if (context_initializer::active_ == nullptr)
     {
         // Initilization is not done yet, so do it now with a local variable
         // context_initializer which will decrease the counter when leaving this function.

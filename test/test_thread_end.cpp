@@ -148,6 +148,61 @@ void test_no_busy_waiting() {
     BOOST_CHECK_GT( std::size_t( 10), count);
 }
 
+bool replace_by_count_suspends( std::size_t & count) {
+    // returns false if the thread already has a scheduler
+    return boost::fibers::initialize_thread(
+            new count_suspends( count),
+            boost::fibers::make_stack_allocator_wrapper< boost::fibers::default_stack >() );
+}
+
+// A terminating thread executes its remaining fibers. If one of them replaces the algorithm, then
+// the scheduler of the thread has to use the new one.
+void test_replace_algorithm_in_remaining_fiber() {
+    bool initialized = true;
+    bool resumed = false;
+    std::size_t count = 0;
+    std::thread t([&initialized,&resumed,&count](){
+        // executed after the main fiber has ended
+        boost::fibers::fiber( [&initialized,&resumed,&count](){
+            initialized = replace_by_count_suspends( count);
+            boost::this_fiber::sleep_for( std::chrono::milliseconds( 10) );
+            resumed = true;
+        }).detach();
+    });
+    t.join();
+    BOOST_CHECK( ! initialized);
+    BOOST_CHECK( resumed);
+    // the new algorithm has suspended the thread
+    BOOST_CHECK_LT( std::size_t( 0), count);
+}
+
+struct replace_result {
+    bool            initialized{ true };
+    std::size_t     count{ 0 };
+};
+
+void replace_at_cleanup( replace_result * result) {
+    result->initialized = replace_by_count_suspends( result->count);
+}
+
+// the cleanup functions of the main fiber are executed at the end of the thread too
+void test_replace_algorithm_in_cleanup_function() {
+    replace_result result;
+    bool resumed = false;
+    boost::fibers::fiber_specific_ptr< replace_result > ptr{ replace_at_cleanup };
+    std::thread t([&result,&resumed,&ptr](){
+        ptr.reset( & result);
+        boost::fibers::fiber( [&resumed](){
+            boost::this_fiber::sleep_for( std::chrono::milliseconds( 10) );
+            resumed = true;
+        }).detach();
+    });
+    t.join();
+    BOOST_CHECK( ! result.initialized);
+    BOOST_CHECK( resumed);
+    BOOST_CHECK_LT( std::size_t( 0), result.count);
+}
+
 // a thread that only signals fibers of other threads must not get a scheduler
 void test_signal_without_scheduler() {
     boost::fibers::promise< void > p;
@@ -254,6 +309,8 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_end_of_thread_with_detached_fiber) );
     test->add( BOOST_TEST_CASE( & test_replace_algorithm) );
     test->add( BOOST_TEST_CASE( & test_no_busy_waiting) );
+    test->add( BOOST_TEST_CASE( & test_replace_algorithm_in_remaining_fiber) );
+    test->add( BOOST_TEST_CASE( & test_replace_algorithm_in_cleanup_function) );
     test->add( BOOST_TEST_CASE( & test_signal_without_scheduler) );
     test->add( BOOST_TEST_CASE( & test_signal_after_scheduler) );
 #endif
