@@ -85,8 +85,10 @@ public:
 
     // Called by the scheduler after a context was suspended by a wait operation -- don't
     // directly call. The context can not be notified before this function returns. An algorithm
-    // that shares fibers with other threads might move the context to a fiber_pool.
-    virtual void suspended_( context *) noexcept {
+    // that shares fibers with other threads might move the context to a fiber_pool and return
+    // true. Then the algorithm also has to wake the context at its deadline, if it has one.
+    virtual bool suspended_( context *) noexcept {
+        return false;
     }
 
     #if !defined(BOOST_EMBTC)

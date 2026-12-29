@@ -37,11 +37,11 @@ namespace algo {
 
 // The ready worker fibers of all threads that use this algorithm are stored in one queue. A
 // fiber is resumed by the thread that takes it from the queue: it migrates between threads.
-// A fiber that waits does not belong to a thread, unless it waits with a deadline.
+// A fiber that waits does not belong to a thread.
 //
 // WARNING: a function that uses a thread_local variable (or errno) before and after a call that
-// suspends the fiber might access the variable of the thread it has left. See 'Migrating fibers
-// between threads' in the documentation.
+// suspends the fiber might access the variable of the thread it has left. See 'Fibers and Threads'
+// in the documentation.
 class BOOST_FIBERS_DECL shared_work : public algorithm {
 private:
     typedef scheduler::ready_queue_type         queue_type;
@@ -66,13 +66,16 @@ private:
 
     static pool & get_pool_() noexcept;
 
+    // The caller owns the mutex of the pool. This thread executes the fibers of the pool.
+    bool takes_fibers_() const noexcept;
+
     // the caller owns the mutex of the pool
     bool can_take_() const noexcept;
 
 public:
     shared_work();
 
-    // suspend: a thread without ready fibers blocks instead of polling the shared queue
+    // suspend: a thread without ready fibers blocks (default) instead of polling the shared queue
     shared_work( bool suspend);
 
     shared_work( shared_work const&) = delete;
@@ -94,7 +97,7 @@ public:
 
     bool finished_() noexcept override;
 
-    void suspended_( context *) noexcept override;
+    bool suspended_( context *) noexcept override;
 };
 
 }}}

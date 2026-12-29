@@ -158,8 +158,9 @@ private:
 #endif
     detail::spinlock                                    splk_{};
     bool                                                terminated_{ false };
-    // The next two members are only used by the thread that owns the context. It modifies them
-    // before it calls algorithm::awakened(), which might pass the context to another thread.
+    // The next members are only used by the thread that owns the context, or by the fiber_pool
+    // that contains it. The thread modifies them before it calls algorithm::awakened(), which
+    // might pass the context to another thread.
     //
     // the deadline of wait_until() has woken the context
     bool                                                timed_out_{ false };
@@ -186,6 +187,7 @@ private:
     detail::worker_hook                                 worker_hook_{};
     fiber_properties                                *   properties_{ nullptr };
     boost::context::fiber                               c_{};
+    // see deadline()
     std::chrono::steady_clock::time_point               tp_;
     type                                                type_;
     launch                                              policy_;
@@ -299,6 +301,11 @@ public:
         return static_cast<bool>(c_);
     }
 
+    // returns max() unless *this waits with a deadline
+    std::chrono::steady_clock::time_point deadline() const noexcept {
+        return tp_;
+    }
+
     void resume() noexcept;
     void resume( detail::spinlock_lock &) noexcept;
     void resume( context *) noexcept;
@@ -315,7 +322,9 @@ public:
 
     void yield() noexcept;
 
-    // return false if the deadline was reached before the context was signaled
+    // Return false if the deadline was reached before the context was signaled. In this case the
+    // thread that has suspended the context might still own the spinlock, if another thread has
+    // resumed the context: lock it before the synchronization object is destroyed.
     bool wait_until( std::chrono::steady_clock::time_point const&) noexcept;
     bool wait_until( std::chrono::steady_clock::time_point const&,
                      detail::spinlock_lock &,
@@ -399,7 +408,8 @@ public:
     void sleep_link( Set & set) noexcept {
         static_assert( std::is_same< typename Set::value_traits::hook_type,detail::sleep_hook >::value, "not a sleep-queue");
         BOOST_ASSERT( ! sleep_is_linked() );
-        set.insert( * this);
+        // hint: often all fibers wait for the same period, then the new deadline is the last one
+        set.insert( set.end(), * this);
     }
 
     template< typename List >

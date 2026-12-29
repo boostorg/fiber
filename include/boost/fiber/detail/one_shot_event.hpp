@@ -69,7 +69,13 @@ public:
         waker_ = active_ctx->create_waker();
         waiting_ = true;
         // unlocks lk after the switch to the next context
-        return active_ctx->wait_until( timeout_time, lk, waker( waker_) );
+        if ( active_ctx->wait_until( timeout_time, lk, waker( waker_) ) ) {
+            return true;
+        }
+        // The deadline might have been reached before the thread that has suspended this fiber has
+        // unlocked lk: *this must not be destroyed before.
+        lk.lock();
+        return false;
     }
 
     void signal() noexcept {

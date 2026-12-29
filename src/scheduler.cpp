@@ -84,39 +84,39 @@ scheduler::wait_for_notifiers_() noexcept {
 }
 #endif
 
-void
-scheduler::sleep2ready_() noexcept {
-    // move context which the deadline has reached
-    // to ready-queue
+context *
+scheduler::sleep_queue::pop( std::chrono::steady_clock::time_point const& now) noexcept {
     // sleep-queue is sorted (ascending)
-    std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
-    sleep_queue_type::iterator e = sleep_queue_.end();
-    for ( sleep_queue_type::iterator i = sleep_queue_.begin(); i != e;) {
-        context * ctx = & ( * i);
+    while ( ! queue_.empty() && next_deadline() <= now) {
+        context * ctx = & ( * queue_.begin() );
         // dispatcher context must never be pushed to sleep-queue
         BOOST_ASSERT( ! ctx->is_context( type::dispatcher_context) );
-        BOOST_ASSERT( main_ctx_ == ctx || ctx->worker_is_linked() );
         BOOST_ASSERT( ! ctx->ready_is_linked() );
-        // remote_ready_hook_ can be linked in that point in case when the ctx
-        // has been signaled concurrently when sleep2ready_ is called. In that
-        // case sleep_waker_.wake() is just no-op, because sleep_waker_ is
-        // outdated
         BOOST_ASSERT( ! ctx->terminated_is_linked() );
-        // set fiber to state_ready if deadline was reached
-        if ( ctx->tp_ <= now) {
-            // remove context from sleep-queue
-            i = sleep_queue_.erase( i);
-            // reset sleep-tp
-            ctx->tp_ = (std::chrono::steady_clock::time_point::max)();
-            // false if the context has already been signaled
-            ctx->timed_out_ = ctx->sleep_waker_.claim();
-            if ( ctx->timed_out_) {
-                // last access: the algorithm might pass the context to another thread
-                ctx->sleep_waker_.schedule();
-            }
-        } else {
-            break; // first context with now < deadline
+        // remove context from sleep-queue
+        ctx->sleep_unlink();
+        // false if the context has been signaled concurrently: the thread
+        // that has signaled it makes it ready
+        ctx->timed_out_ = ctx->sleep_waker_.claim();
+        if ( ctx->timed_out_) {
+            return ctx;
         }
+    }
+    return nullptr;
+}
+
+void
+scheduler::sleep2ready_() noexcept {
+    if ( sleep_queue_.empty() ) {
+        return;
+    }
+    // move context which the deadline has reached
+    // to ready-queue
+    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+    while ( context * ctx = sleep_queue_.pop( now) ) {
+        BOOST_ASSERT( main_ctx_ == ctx || ctx->worker_is_linked() );
+        // last access: the algorithm might pass the context to another thread
+        schedule( ctx);
     }
 }
 
@@ -224,17 +224,9 @@ scheduler::dispatch() noexcept {
             // If another thread has taken the last fiber of a terminating thread, then nobody
             // would notify this thread any more.
             // no ready context, wait till signaled
-            // set deadline to highest value
-            std::chrono::steady_clock::time_point suspend_time =
-                    (std::chrono::steady_clock::time_point::max)();
-            // get lowest deadline from sleep-queue
-            sleep_queue_type::iterator i = sleep_queue_.begin();
-            if ( sleep_queue_.end() != i) {
-                suspend_time = i->tp_;
-            }
-            // no ready context, wait till signaled
+            // or till the lowest deadline of the sleep-queue
             algo_in_use_ = true;
-            algo_->suspend_until( suspend_time);
+            algo_->suspend_until( sleep_queue_.next_deadline() );
             algo_in_use_ = false;
         }
     }
@@ -334,24 +326,9 @@ bool
 scheduler::wait_until( context * ctx,
                        std::chrono::steady_clock::time_point const& sleep_tp) noexcept {
     BOOST_ASSERT( nullptr != ctx);
-    BOOST_ASSERT( context::active() == ctx);
-    BOOST_ASSERT( ctx->is_context( type::worker_context) || ctx->is_context( type::main_context) );
-    BOOST_ASSERT( ! ctx->ready_is_linked() );
-#if ! defined(BOOST_FIBERS_NO_ATOMICS)
-    BOOST_ASSERT( ! ctx->remote_ready_is_linked() );
-#endif
-    BOOST_ASSERT( ! ctx->sleep_is_linked() );
-    BOOST_ASSERT( ! ctx->terminated_is_linked() );
-    ctx->sleep_waker_ = ctx->create_waker();
-    ctx->timed_out_ = false;
-    ctx->tp_ = sleep_tp;
-    ctx->sleep_link( sleep_queue_);
-    // resume another context
-    pick_next_()->resume();
-    // context has been resumed
-    // the clock does not tell the reason: a context that was signaled in
-    // time might be resumed after the deadline
-    return ! ctx->timed_out_;
+    // there is no synchronization object, the spinlock of the context itself is used instead
+    detail::spinlock_lock lk{ ctx->splk_ };
+    return wait_until( ctx, sleep_tp, lk, ctx->create_waker() );
 }
 
 bool
@@ -368,14 +345,15 @@ scheduler::wait_until( context * ctx,
 #endif
     BOOST_ASSERT( ! ctx->sleep_is_linked() );
     BOOST_ASSERT( ! ctx->terminated_is_linked() );
-    // push active context to sleep-queue
     ctx->sleep_waker_ = std::move( w);
     ctx->timed_out_ = false;
     ctx->tp_ = sleep_tp;
-    ctx->sleep_link( sleep_queue_);
-    // resume another context
+    // resume another context, it calls suspended(): that pushes this context
+    // to the sleep-queue
     pick_next_()->resume( lk);
     // context has been resumed
+    // the clock does not tell the reason: a context that was signaled in
+    // time might be resumed after the deadline
     return ! ctx->timed_out_;
 }
 
@@ -497,11 +475,17 @@ scheduler::attach_worker_context( context * ctx) noexcept {
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
     BOOST_ASSERT( ! ctx->remote_ready_is_linked() );
 #endif
-    BOOST_ASSERT( ! ctx->sleep_is_linked() );
     BOOST_ASSERT( ! ctx->terminated_is_linked() );
     BOOST_ASSERT( ! ctx->worker_is_linked() );
     ctx->worker_link( worker_queue_);
     ctx->scheduler_ = this;
+    if ( ctx->sleep_is_linked() ) {
+        // the context waits in a fiber_pool: this scheduler wakes it at its deadline
+        const std::chrono::steady_clock::time_point tp = ctx->deadline();
+        ctx->sleep_unlink();
+        ctx->tp_ = tp;
+        sleep_queue_.push( ctx);
+    }
     algo_->attach_context_( ctx);
     // an attached context must belong at least to worker-queue
 }

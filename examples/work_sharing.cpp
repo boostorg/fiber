@@ -86,10 +86,10 @@ void thread( boost::fibers::detail::thread_barrier * b) {
     std::ostringstream buffer;
     buffer << "thread started " << std::this_thread::get_id() << std::endl;
     std::cout << buffer.str() << std::flush;
-    boost::fibers::use_scheduling_algorithm< boost::fibers::algo::shared_work >( true); /*<
+    boost::fibers::use_scheduling_algorithm< boost::fibers::algo::shared_work >(); /*<
         Install the scheduling algorithm `boost::fibers::algo::shared_work` in order to
-        join the work sharing. The argument `true` makes idle threads block instead
-        of polling the shared queue.
+        join the work sharing. A thread without ready fibers blocks until another thread
+        makes a fiber ready.
     >*/
     b->wait(); /*< sync with other threads: allow them to start processing >*/
     lock_type lk( mtx_count);
@@ -108,7 +108,7 @@ void thread( boost::fibers::detail::thread_barrier * b) {
 int main( int argc, char *argv[]) {
     std::cout << "main thread started " << std::this_thread::get_id() << std::endl;
 //[main_ws
-    boost::fibers::use_scheduling_algorithm< boost::fibers::algo::shared_work >( true); /*<
+    boost::fibers::use_scheduling_algorithm< boost::fibers::algo::shared_work >(); /*<
         Install the scheduling algorithm `boost::fibers::algo::shared_work` in the main thread
         too, so each new fiber gets launched into the shared pool.
     >*/

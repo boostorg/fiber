@@ -59,14 +59,44 @@ public:
                     context, detail::worker_hook, & context::worker_hook_ >,
                 intrusive::constant_time_size< false >
             >                                               worker_queue_type;
-private:
-    typedef intrusive::multiset<
+
+    // Context' that wait with a deadline, sorted by the deadline. An algorithm that moves waiting
+    // context' to a fiber_pool uses such a queue too.
+    class BOOST_FIBERS_DECL sleep_queue {
+    private:
+        intrusive::multiset<
                 context,
                 intrusive::member_hook<
                     context, detail::sleep_hook, & context::sleep_hook_ >,
                 intrusive::constant_time_size< false >,
                 intrusive::compare< timepoint_less >
-            >                                               sleep_queue_type;
+            >                                               queue_{};
+
+    public:
+        bool empty() const noexcept {
+            return queue_.empty();
+        }
+
+        // returns max() if the queue is empty
+        std::chrono::steady_clock::time_point next_deadline() const noexcept {
+            return queue_.empty() ? (std::chrono::steady_clock::time_point::max)()
+                                  : queue_.begin()->deadline();
+        }
+
+        // returns false if the context waits without a deadline, then it is not added
+        bool push( context * ctx) noexcept {
+            if ( (std::chrono::steady_clock::time_point::max)() == ctx->deadline() ) {
+                return false;
+            }
+            ctx->sleep_link( queue_);
+            return true;
+        }
+
+        // Removes a context that has reached its deadline and has not been notified before.
+        // The caller has to make it ready. Returns nullptr if there is no such context.
+        context * pop( std::chrono::steady_clock::time_point const& now) noexcept;
+    };
+private:
     typedef intrusive::slist<
                 context,
                 intrusive::member_hook<
@@ -99,7 +129,7 @@ private:
     bool                               algo_in_use_{ false };
     // sleep-queue contains context' which have been called
     // scheduler::wait_until()
-    sleep_queue_type                                            sleep_queue_{};
+    sleep_queue                                                 sleep_queue_{};
     // worker-queue contains all context' managed by this scheduler
     // except main-context and dispatcher-context
     // unlink happens on destruction of a context
@@ -164,7 +194,10 @@ public:
     // The context was suspended by a wait operation, but it can not be notified yet. Called by
     // the context that was resumed instead.
     void suspended( context * ctx) noexcept {
-        algo_->suspended_( ctx);
+        if ( ! algo_->suspended_( ctx) ) {
+            // the context remains in this scheduler, which wakes it at its deadline
+            sleep_queue_.push( ctx);
+        }
     }
 
     bool has_ready_fibers() const noexcept;

@@ -4,12 +4,13 @@
 //    (See accompanying file LICENSE_1_0.txt or copy at
 //          http://www.boost.org/LICENSE_1_0.txt)
 //
-// Threads that use algo::shared_work take ready fibers from a common queue. A fiber migrates if
-// it is resumed by another thread than the one that has suspended it.
+// Threads that use algo::shared_work execute the same fibers. A fiber migrates if it is resumed by
+// another thread than the one that has suspended it.
 
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -19,12 +20,13 @@
 #include <vector>
 
 #include <boost/config.hpp>
+#include <boost/config/helper_macros.hpp>
 #include <boost/test/unit_test.hpp>
 
 #include <boost/fiber/all.hpp>
 
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
-typedef boost::fibers::algo::shared_work    shared_work;
+typedef boost::fibers::algo::shared_work    pool_algorithm;
 typedef std::chrono::steady_clock           clock_type;
 
 // a failing test must not wait forever
@@ -42,15 +44,15 @@ BOOST_NOINLINE int thread_number() {
 }
 
 // awakened() returns after another thread had the time to resume, and to destroy, the fiber
-class slow_awakened : public shared_work {
+class slow_awakened : public pool_algorithm {
 public:
     explicit slow_awakened( bool suspend) :
-        shared_work( suspend) {
+        pool_algorithm( suspend) {
     }
 
     void awakened( boost::fibers::context * ctx) noexcept override {
         const bool shared = ! ctx->is_context( boost::fibers::type::pinned_context);
-        shared_work::awakened( ctx);
+        pool_algorithm::awakened( ctx);
         if ( shared) {
             std::this_thread::sleep_for( std::chrono::milliseconds( 20) );
         }
@@ -84,8 +86,9 @@ void run( std::size_t count, bool suspend, Fn fn) {
 // Returns the number of the other thread.
 int migrate() {
     std::atomic< bool > resumed{ false };
-    boost::fibers::fiber blocker( boost::fibers::launch::dispatch, [&resumed](){
-        while ( ! resumed) {
+    const clock_type::time_point end = deadline();
+    boost::fibers::fiber blocker( boost::fibers::launch::dispatch, [&resumed,end](){
+        while ( ! resumed && clock_type::now() < end) {
             std::this_thread::yield();
         }
     });
@@ -99,7 +102,7 @@ void test_migrate( bool suspend) {
     bool migrated = true;
     bool same_id = true;
     int value = 0;
-    run< shared_work >( 2, suspend, [&](){
+    run< pool_algorithm >( 2, suspend, [&](){
         boost::fibers::fiber_specific_ptr< int > ptr;
         ptr.reset( new int( 7) );
         const boost::fibers::fiber::id id = boost::this_fiber::get_id();
@@ -129,7 +132,7 @@ void test_main_fiber_is_pinned() {
     std::atomic< int > migrated{ 0 };
     for ( int i = 0; i < 4; ++i) {
         threads.emplace_back( [&migrated](){
-            boost::fibers::use_scheduling_algorithm< shared_work >( true);
+            boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
             const int number = thread_number();
             for ( int j = 0; j < 100; ++j) {
                 boost::fibers::fiber( [](){ boost::this_fiber::yield(); }).join();
@@ -145,24 +148,116 @@ void test_main_fiber_is_pinned() {
     BOOST_CHECK_EQUAL( 0, migrated);
 }
 
-// The thread that wakes a fiber after its deadline must not use the context any more after it
-// has passed the fiber to another thread.
-void test_timeout() {
-    int timeouts = 0;
-    run< slow_awakened >( 2, false, [&timeouts](){
-        boost::fibers::mutex mtx;
-        boost::fibers::condition_variable cond;
-        for ( int i = 0; i < 5; ++i) {
-            std::unique_lock< boost::fibers::mutex > lk( mtx);
-            if ( boost::fibers::cv_status::timeout == cond.wait_for( lk, std::chrono::milliseconds( 1) ) ) {
-                ++timeouts;
-            }
+// The thread that has suspended a fiber still owns the spinlock of the wait operation, while another
+// thread already wakes the fiber at its deadline.
+class slow_suspended : public pool_algorithm {
+public:
+    explicit slow_suspended( bool suspend) :
+        pool_algorithm( suspend) {
+    }
+
+    bool suspended_( boost::fibers::context * ctx) noexcept override {
+        const bool shared = pool_algorithm::suspended_( ctx);
+        if ( shared) {
+            std::this_thread::sleep_for( std::chrono::milliseconds( 20) );
         }
-    });
-    BOOST_CHECK_EQUAL( 5, timeouts);
+        return shared;
+    }
+};
+
+// Uses the part of the stack again that was used by the function called before. Returns false if
+// somebody else still writes to it.
+BOOST_NOINLINE bool stack_is_intact() {
+    volatile unsigned char buffer[2048];
+    for ( volatile unsigned char & c : buffer) {
+        c = 0xaa;
+    }
+    const clock_type::time_point end = clock_type::now() + std::chrono::milliseconds( 40);
+    bool intact = true;
+    while ( intact && clock_type::now() < end) {
+        for ( volatile unsigned char & c : buffer) {
+            intact = intact && 0xaa == c;
+        }
+    }
+    return intact;
 }
 
-// The same for a fiber that terminates: its stack, which contains the context, is unmapped.
+// the synchronization objects are local variables of fn
+template< typename Fn >
+BOOST_NOINLINE bool call( Fn & fn) {
+    return fn();
+}
+
+template< typename Fn >
+int count_timeouts( Fn fn) {
+    int timeouts = 0;
+    for ( int i = 0; i < 3; ++i) {
+        if ( call( fn) && stack_is_intact() ) {
+            ++timeouts;
+        }
+    }
+    return timeouts;
+}
+
+// each operation that waits with a deadline
+void test_deadline_while_thread_suspends() {
+    const std::chrono::milliseconds ms{ 1 };
+    std::vector< int > timeouts;
+    run< slow_suspended >( 2, false, [&timeouts,ms](){
+        timeouts.push_back( count_timeouts( [ms](){
+            boost::fibers::mutex mtx;
+            boost::fibers::condition_variable cond;
+            std::unique_lock< boost::fibers::mutex > lk( mtx);
+            return boost::fibers::cv_status::timeout == cond.wait_for( lk, ms);
+        }) );
+        timeouts.push_back( count_timeouts( [ms](){
+            boost::fibers::mutex mtx;
+            boost::fibers::condition_variable_any cond;
+            std::unique_lock< boost::fibers::mutex > lk( mtx);
+            return boost::fibers::cv_status::timeout == cond.wait_for( lk, ms);
+        }) );
+        timeouts.push_back( count_timeouts( [ms](){
+            boost::fibers::timed_mutex mtx;
+            mtx.lock();
+            const bool timeout = ! boost::fibers::async( boost::fibers::launch::dispatch, [&mtx,ms](){
+                    return mtx.try_lock_for( ms);
+                }).get();
+            mtx.unlock();
+            return timeout;
+        }) );
+        timeouts.push_back( count_timeouts( [ms](){
+            boost::fibers::buffered_channel< int > chan( 2);
+            int value = 0;
+            return boost::fibers::channel_op_status::timeout == chan.pop_wait_for( value, ms);
+        }) );
+        timeouts.push_back( count_timeouts( [ms](){
+            boost::fibers::unbuffered_channel< int > chan;
+            int value = 0;
+            return boost::fibers::channel_op_status::timeout == chan.pop_wait_for( value, ms);
+        }) );
+        timeouts.push_back( count_timeouts( [ms](){
+            boost::fibers::unbuffered_channel< int > chan;
+            return boost::fibers::channel_op_status::timeout == chan.push_wait_for( 1, ms);
+        }) );
+        timeouts.push_back( count_timeouts( [ms](){
+            boost::fibers::promise< void > p;
+            return boost::fibers::future_status::timeout == p.get_future().wait_for( ms);
+        }) );
+        timeouts.push_back( count_timeouts( [ms](){
+            // the stack of the fiber is unmapped after it has slept
+            boost::fibers::fiber( boost::fibers::launch::post, std::allocator_arg,
+                boost::fibers::protected_fixedsize_stack(), [ms](){ boost::this_fiber::sleep_for( ms); }).join();
+            return true;
+        }) );
+    });
+    BOOST_CHECK_EQUAL( 8u, timeouts.size() );
+    for ( int n : timeouts) {
+        BOOST_CHECK_EQUAL( 3, n);
+    }
+}
+
+// The thread that passes a ready fiber to the other threads must not use its context any more: the
+// fiber might terminate, and its stack, which contains the context, is unmapped.
 void test_terminated_while_awakened() {
     std::atomic< int > count{ 0 };
     run< slow_awakened >( 2, false, [&count](){
@@ -187,7 +282,7 @@ void test_terminated_while_awakened() {
 // the exception that a fiber handles migrates together with the fiber
 void test_exception() {
     std::string what;
-    run< shared_work >( 2, true, [&what](){
+    run< pool_algorithm >( 2, true, [&what](){
         try {
             try {
                 throw std::runtime_error("abc");
@@ -211,7 +306,7 @@ void test_no_starvation() {
     boost::fibers::promise< void > p;
     boost::fibers::future< void > f = p.get_future();
     std::thread t( [&resumed,&ready,&f](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         const clock_type::time_point end = deadline();
         std::vector< boost::fibers::fiber > fibers;
         for ( int i = 0; i < 2; ++i) {
@@ -249,38 +344,198 @@ void test_no_starvation() {
     BOOST_CHECK_EQUAL( 3, resumed);
 }
 
+// The main fiber has not to wait until each of many ready fibers had its turn.
+void test_turn_of_main_fiber() {
+    static const int fibers = 1000;
+    int resumed = 0;
+    std::thread( [&resumed](){
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
+        int count = 0;
+        bool stop = false;
+        std::vector< boost::fibers::fiber > v;
+        for ( int i = 0; i < fibers; ++i) {
+            v.emplace_back( boost::fibers::launch::post, [&count,&stop](){
+                while ( ! stop) {
+                    ++count;
+                    boost::this_fiber::yield();
+                }
+            });
+        }
+        boost::this_fiber::yield();
+        resumed = count;
+        stop = true;
+        for ( boost::fibers::fiber & f : v) {
+            f.join();
+        }
+    }).join();
+    BOOST_CHECK( 0 < resumed);
+    BOOST_CHECK( fibers > resumed);
+}
+
+// counts how often a thread has no ready fiber
+class counting : public pool_algorithm {
+private:
+    std::atomic< int >  &   count_;
+
+public:
+    explicit counting( std::atomic< int > & count) :
+        count_( count) {
+    }
+
+    void suspend_until( clock_type::time_point const& time_point) noexcept override {
+        ++count_;
+        pool_algorithm::suspend_until( time_point);
+    }
+};
+
+// by default a thread without ready fibers does not poll
+void test_idle_thread_is_suspended() {
+    std::atomic< int > count{ 0 };
+    boost::fibers::promise< void > p;
+    boost::fibers::future< void > f = p.get_future();
+    std::thread t( [&count,&f](){
+        boost::fibers::use_scheduling_algorithm< counting >( std::ref( count) );
+        f.wait();
+    });
+    std::this_thread::sleep_for( std::chrono::milliseconds( 50) );
+    const int n = count;
+    p.set_value();
+    t.join();
+    BOOST_CHECK( 100 > n);
+}
+
+// A terminating thread waits for its own fiber. It must not poll although a fiber of the pool has
+// reached its deadline and the other threads are blocked.
+void test_terminating_thread_does_not_poll() {
+    std::atomic< int > count{ 0 };
+    boost::fibers::promise< void > p;
+    boost::fibers::future< void > f = p.get_future();
+    std::thread t1( [&count,&f](){
+        // already waits when the algorithm is installed: belongs to this thread
+        boost::fibers::fiber( boost::fibers::launch::dispatch, [&f](){ f.wait(); }).detach();
+        boost::fibers::use_scheduling_algorithm< counting >( std::ref( count) );
+    });
+    std::thread( [](){
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
+        boost::fibers::fiber( boost::fibers::launch::dispatch, [](){
+            boost::this_fiber::sleep_for( std::chrono::milliseconds( 10) );
+        }).detach();
+        std::this_thread::sleep_for( std::chrono::milliseconds( 100) );
+    }).join();
+    const int n = count;
+    p.set_value();
+    t1.join();
+    BOOST_CHECK( 100 > n);
+}
+
+// Launches two fibers that block their threads until both are running, and blocks this thread too.
+// Returns the number of fibers that were executed in time.
+int blocking_fibers() {
+    std::atomic< int > running{ 0 };
+    const clock_type::time_point end = deadline();
+    auto fn = [&running,end](){
+        ++running;
+        while ( 2 > running && clock_type::now() < end) {
+            std::this_thread::yield();
+        }
+    };
+    boost::fibers::fiber f1( boost::fibers::launch::post, fn);
+    boost::fibers::fiber f2( boost::fibers::launch::post, fn);
+    while ( 2 > running && clock_type::now() < end) {
+        std::this_thread::yield();
+    }
+    const int result = clock_type::now() < end ? running.load() : 0;
+    f1.join();
+    f2.join();
+    return result;
+}
+
 // Each of two ready fibers needs a thread, but the thread that has launched them is blocked: the
 // other threads must not remain suspended.
 void test_suspended_threads_are_resumed() {
     int result = 0;
-    run< shared_work >( 3, true, [&result](){
+    run< pool_algorithm >( 3, true, [&result](){
         // the other threads run out of ready fibers
         std::this_thread::sleep_for( std::chrono::milliseconds( 50) );
-        std::atomic< int > running{ 0 };
-        const clock_type::time_point end = deadline();
-        auto fn = [&running,end](){
-            ++running;
-            while ( 2 > running && clock_type::now() < end) {
-                std::this_thread::yield();
-            }
-        };
-        boost::fibers::fiber f1( boost::fibers::launch::post, fn);
-        boost::fibers::fiber f2( boost::fibers::launch::post, fn);
-        while ( 2 > running && clock_type::now() < end) {
-            std::this_thread::yield();
-        }
-        result = clock_type::now() < end ? running.load() : 0;
-        f1.join();
-        f2.join();
+        result = blocking_fibers();
     });
     BOOST_CHECK_EQUAL( 2, result);
+}
+
+// needs more time until the thread is suspended, although it did not find a ready fiber
+class slow_idle : public pool_algorithm {
+public:
+    explicit slow_idle( bool suspend) :
+        pool_algorithm( suspend) {
+    }
+
+    void suspend_until( clock_type::time_point const& time_point) noexcept override {
+        std::this_thread::sleep_for( std::chrono::milliseconds( 20) );
+        pool_algorithm::suspend_until( time_point);
+    }
+};
+
+// One of the suspended threads was woken up in vain. Now it is suspended again, but it still finds one
+// of the fibers: another thread has to resume the second one.
+void test_suspended_threads_are_resumed_after_futile_search() {
+    boost::fibers::promise< void > p;
+    boost::fibers::shared_future< void > f = p.get_future().share();
+    std::thread t1( [f](){
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
+        f.wait();
+    });
+    std::this_thread::sleep_for( std::chrono::milliseconds( 50) );
+    // this thread is suspended later, therefore it is woken up first
+    std::thread t2( [f](){
+        boost::fibers::use_scheduling_algorithm< slow_idle >( true);
+        f.wait();
+    });
+    std::this_thread::sleep_for( std::chrono::milliseconds( 50) );
+    int result = 0;
+    std::thread( [&result](){
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
+        // wakes t2, but this thread resumes the fiber itself
+        boost::fibers::fiber( boost::fibers::launch::post, [](){}).join();
+        std::this_thread::sleep_for( std::chrono::milliseconds( 5) );
+        result = blocking_fibers();
+    }).join();
+    p.set_value();
+    t1.join();
+    t2.join();
+    BOOST_CHECK_EQUAL( 2, result);
+}
+
+// The same for fibers that reach their deadline at the same time.
+void test_suspended_threads_are_resumed_at_deadline() {
+    static const int count = 4;
+    int result = 0;
+    run< pool_algorithm >( count, true, [&result](){
+        std::atomic< int > running{ 0 };
+        const clock_type::time_point end = deadline();
+        const clock_type::time_point tp = clock_type::now() + std::chrono::milliseconds( 50);
+        std::vector< boost::fibers::fiber > v;
+        for ( int i = 0; i < count; ++i) {
+            v.emplace_back( [&running,end,tp](){
+                boost::this_fiber::sleep_until( tp);
+                ++running;
+                while ( count > running && clock_type::now() < end) {
+                    std::this_thread::yield();
+                }
+            });
+        }
+        for ( boost::fibers::fiber & f : v) {
+            f.join();
+        }
+        result = clock_type::now() < end ? running.load() : 0;
+    });
+    BOOST_CHECK_EQUAL( count, result);
 }
 
 // nobody else would execute the ready fibers
 void test_end_of_last_thread() {
     std::atomic< int > count{ 0 };
     std::thread( [&count](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         for ( int i = 0; i < 100; ++i) {
             boost::fibers::fiber( [&count](){
                 for ( int j = 0; j < 3; ++j) {
@@ -302,8 +557,8 @@ struct at_thread_exit {
     }
 };
 
-// The last fiber of a terminating thread is notified, but another thread takes it from the
-// shared queue: the terminating thread must not wait for it. The fiber waits with a deadline,
+// The last fiber of a terminating thread is notified, but another thread takes it: the terminating
+// thread must not wait for it. The fiber was suspended before the thread has used the algorithm,
 // otherwise it would not belong to the terminating thread.
 void test_end_of_thread_without_its_fiber() {
     boost::fibers::promise< void > p;
@@ -315,19 +570,19 @@ void test_end_of_thread_without_its_fiber() {
         // constructed before the scheduler, therefore destroyed afterwards
         thread_local at_thread_exit guard;
         ended.set_value( guard.p.get_future() );
-        boost::fibers::use_scheduling_algorithm< slow_awakened >( true);
-        boost::fibers::fiber( [&f,&waiting,&done](){
+        boost::fibers::fiber( boost::fibers::launch::dispatch, [&f,&waiting,&done](){
             waiting.set_value();
-            f.wait_until( deadline() );
+            f.wait();
             done = true;
         }).detach();
+        boost::fibers::use_scheduling_algorithm< slow_awakened >( true);
     });
     waiting.get_future().wait();
     // the other thread
     boost::fibers::promise< void > stop;
     boost::fibers::future< void > stopped = stop.get_future();
     std::thread other( [&stopped](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( false);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( false);
         stopped.wait();
     });
     std::this_thread::sleep_for( std::chrono::milliseconds( 50) );
@@ -355,7 +610,7 @@ void test_replaced_algorithm() {
             fibers.emplace_back( boost::fibers::launch::dispatch, [&](){ b.wait(); ++count; });
         }
         fibers.emplace_back( boost::fibers::launch::post, [&](){ b.wait(); ++count; });
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         boost::this_fiber::yield();
         fibers.emplace_back( boost::fibers::launch::post, [&](){ ++count; });
         boost::fibers::use_scheduling_algorithm< boost::fibers::algo::round_robin >();
@@ -393,12 +648,12 @@ std::atomic< int >  installed_twice{ 0 };
 // the old and the new instance use the same queue
 void test_installed_twice() {
     BOOST_CHECK( terminates( [](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         std::vector< boost::fibers::fiber > fibers;
         for ( int i = 0; i < 3; ++i) {
             fibers.emplace_back( boost::fibers::launch::post, [](){ ++installed_twice; });
         }
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         for ( boost::fibers::fiber & f : fibers) {
             f.join();
         }
@@ -409,7 +664,7 @@ void test_installed_twice() {
 // A thread can leave the other threads although there are always ready fibers.
 void test_end_of_thread_while_others_are_busy() {
     bool terminated = false;
-    run< shared_work >( 2, true, [&terminated](){
+    run< pool_algorithm >( 2, true, [&terminated](){
         std::atomic< bool > stop{ false };
         std::vector< boost::fibers::fiber > fibers;
         for ( int i = 0; i < 8; ++i) {
@@ -422,7 +677,7 @@ void test_end_of_thread_while_others_are_busy() {
         boost::fibers::promise< bool > p;
         std::thread observer( [&p](){
             p.set_value( terminates( [](){
-                boost::fibers::use_scheduling_algorithm< shared_work >( true);
+                boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
                 boost::this_fiber::sleep_for( std::chrono::milliseconds( 20) );
             }) );
         });
@@ -440,7 +695,7 @@ void test_end_of_thread_while_others_are_busy() {
 // shares with the other threads.
 void test_leave_shared_fibers() {
     std::atomic< int > moved{ 0 };
-    run< shared_work >( 2, true, [&moved](){
+    run< pool_algorithm >( 2, true, [&moved](){
         std::atomic< bool > stop{ false };
         std::vector< boost::fibers::fiber > fibers;
         for ( int i = 0; i < 8; ++i) {
@@ -452,7 +707,7 @@ void test_leave_shared_fibers() {
         }
         boost::fibers::promise< void > p;
         std::thread t( [&moved,&p](){
-            boost::fibers::use_scheduling_algorithm< shared_work >( true);
+            boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
             boost::this_fiber::yield();
             boost::fibers::use_scheduling_algorithm< boost::fibers::algo::round_robin >();
             // only counts the fibers of this thread
@@ -473,9 +728,9 @@ void test_leave_shared_fibers() {
 
 // A member whose thread is not woken by notify(): it stays suspended until the
 // shared queue wakes it.
-struct quiet_notify : shared_work {
+struct quiet_notify : pool_algorithm {
     explicit quiet_notify( bool suspend) :
-        shared_work( suspend) {
+        pool_algorithm( suspend) {
     }
 
     void notify() noexcept override {
@@ -499,18 +754,23 @@ void test_pinned_pick_wakes_idle_member() {
 
     // T2 enters the idle queue first and stays asleep
     std::thread t2( [&](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         ++started;
         f2.wait();
     });
     while ( 1 != started) std::this_thread::yield();
     std::this_thread::sleep_for( std::chrono::milliseconds( 50) );
 
-    // T1 enters the idle queue second (front)
-    std::thread t1( [&](){
+    // T1 enters the idle queue second (front). Its main fiber blocks the thread until S was executed.
+    const clock_type::time_point end = deadline();
+    std::thread t1( [&,end](){
         boost::fibers::use_scheduling_algorithm< quiet_notify >( true);
         ++started;
-        f1.wait();
+        // nobody might wake the thread if T2 was suspended later
+        f1.wait_until( end);
+        while ( ! ran && clock_type::now() < end) {
+            std::this_thread::yield();
+        }
     });
     while ( 2 != started) std::this_thread::yield();
     std::this_thread::sleep_for( std::chrono::milliseconds( 50) );
@@ -518,7 +778,7 @@ void test_pinned_pick_wakes_idle_member() {
     std::promise< void > release;
     std::future< void > release_f = release.get_future();
     std::thread t0( [&](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         go_f.wait();
         // wake T1's main fiber; quiet_notify does not wake the thread itself
         p1.set_value();
@@ -535,7 +795,6 @@ void test_pinned_pick_wakes_idle_member() {
     });
 
     go.set_value();
-    const clock_type::time_point end = deadline();
     while ( ! ran && clock_type::now() < end) {
         std::this_thread::sleep_for( std::chrono::milliseconds( 1) );
     }
@@ -557,9 +816,9 @@ void test_end_of_thread_with_waiting_fiber( bool started) {
     std::shared_ptr< std::atomic< int > > count = std::make_shared< std::atomic< int > >( 0);
     bool terminated = false;
     std::thread( [&terminated,count,started](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         terminated = terminates( [count,started](){
-            boost::fibers::use_scheduling_algorithm< shared_work >( true);
+            boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
             std::shared_ptr< boost::fibers::promise< void > > p =
                 std::make_shared< boost::fibers::promise< void > >();
             boost::fibers::shared_future< void > f = p->get_future().share();
@@ -608,7 +867,7 @@ void test_end_of_thread_while_others_wait( bool own_fiber) {
     static const int fibers = 64;
     std::shared_ptr< state > s = std::make_shared< state >();
     std::thread other( [s](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         std::vector< boost::fibers::fiber > v;
         for ( int i = 0; i < fibers; ++i) {
             v.emplace_back( boost::fibers::launch::post, [s](){
@@ -636,7 +895,7 @@ void test_end_of_thread_while_others_wait( bool own_fiber) {
         s->own.set_value();
     });
     const bool terminated = terminates( [s,own_fiber](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         if ( own_fiber) {
             boost::fibers::fiber( boost::fibers::launch::dispatch, [s](){
                 s->own_notified.wait();
@@ -671,11 +930,11 @@ void test_notified_while_thread_is_busy() {
     std::promise< void > waiting;
     boost::fibers::barrier b{ 2 };
     std::thread idle( [&b](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         b.wait();
     });
     std::thread busy( [&](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         boost::fibers::fiber waits( boost::fibers::launch::dispatch, [&](){
             waiting.set_value();
             f.wait();
@@ -698,6 +957,152 @@ void test_notified_while_thread_is_busy() {
     BOOST_CHECK( in_time);
 }
 
+// A thread is blocked until its ready fiber was executed. The other thread always has ready fibers,
+// nevertheless it has to resume the fiber.
+void test_blocked_thread_while_others_are_busy() {
+    std::atomic< bool > resumed{ false };
+    bool in_time = false;
+    std::promise< void > busy;
+    std::thread other( [&resumed,&busy](){
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
+        const clock_type::time_point end = deadline();
+        std::vector< boost::fibers::fiber > v;
+        for ( int i = 0; i < 4; ++i) {
+            v.emplace_back( boost::fibers::launch::dispatch, [&resumed,end](){
+                while ( ! resumed && clock_type::now() < end) {
+                    boost::this_fiber::yield();
+                }
+            });
+        }
+        busy.set_value();
+        for ( boost::fibers::fiber & f : v) {
+            f.join();
+        }
+    });
+    busy.get_future().wait();
+    std::thread blocked( [&resumed,&in_time](){
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
+        const clock_type::time_point end = deadline() - std::chrono::seconds( 5);
+        boost::fibers::fiber f( boost::fibers::launch::post, [&resumed](){ resumed = true; });
+        while ( ! resumed && clock_type::now() < end) {
+            std::this_thread::yield();
+        }
+        in_time = resumed;
+        f.join();
+    });
+    blocked.join();
+    other.join();
+    BOOST_CHECK( in_time);
+}
+
+// A sleeping fiber reaches its deadline while its thread is busy. The other thread is already suspended when the
+// fiber starts to wait. It might wait for a later deadline of another fiber.
+void test_deadline_while_thread_is_busy( bool later_deadline) {
+    std::atomic< bool > resumed{ false };
+    bool in_time = false;
+    boost::fibers::promise< void > p;
+    boost::fibers::future< void > f = p.get_future();
+    boost::fibers::barrier b{ 2 };
+    std::thread idle( [&b](){
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
+        b.wait();
+    });
+    std::thread busy( [&,later_deadline](){
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
+        std::this_thread::sleep_for( std::chrono::milliseconds( 50) );
+        const clock_type::time_point end = deadline();
+        boost::fibers::fiber later( boost::fibers::launch::dispatch, [&f,later_deadline,end](){
+            if ( later_deadline) {
+                f.wait_until( end + std::chrono::seconds( 60) );
+            }
+        });
+        std::this_thread::sleep_for( std::chrono::milliseconds( 50) );
+        boost::fibers::fiber sleeps( boost::fibers::launch::dispatch, [&resumed](){
+            boost::this_fiber::sleep_for( std::chrono::milliseconds( 10) );
+            resumed = true;
+        });
+        while ( ! resumed && clock_type::now() < end) {
+            std::this_thread::yield();
+        }
+        in_time = resumed;
+        p.set_value();
+        later.join();
+        sleeps.join();
+        b.wait();
+    });
+    busy.join();
+    idle.join();
+    BOOST_CHECK( in_time);
+}
+
+void test_deadline_while_thread_is_busy_no_other_deadline() {
+    test_deadline_while_thread_is_busy( false);
+}
+
+void test_deadline_while_thread_is_busy_later_deadline() {
+    test_deadline_while_thread_is_busy( true);
+}
+
+// Another thread leaves the pool while its fibers wait with a deadline: it neither waits for them
+// nor takes them along, the remaining member has to wake them.
+void test_leave_fibers_with_deadline( bool terminates_thread) {
+    std::shared_ptr< std::atomic< int > > count = std::make_shared< std::atomic< int > >( 0);
+    std::shared_ptr< boost::fibers::promise< void > > p =
+        std::make_shared< boost::fibers::promise< void > >();
+    boost::fibers::shared_future< void > f = p->get_future().share();
+    boost::fibers::promise< void > stop;
+    boost::fibers::future< void > stopped = stop.get_future();
+    std::promise< void > joined;
+    std::thread other( [&stopped,&joined](){
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
+        joined.set_value();
+        stopped.wait();
+    });
+    joined.get_future().wait();
+    // the other thread is suspended
+    std::this_thread::sleep_for( std::chrono::milliseconds( 50) );
+    auto finished = [count](){
+        const clock_type::time_point end = deadline();
+        while ( 2 > * count && clock_type::now() < end) {
+            std::this_thread::yield();
+        }
+        return 2 == * count;
+    };
+    std::atomic< bool > result{ false };
+    const bool terminated = terminates( [f,p,count,finished,terminates_thread,&result](){
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
+        boost::fibers::fiber( boost::fibers::launch::dispatch, [f,count](){
+            f.wait_until( deadline() + std::chrono::seconds( 60) );
+            ++*count;
+        }).detach();
+        boost::fibers::fiber( boost::fibers::launch::dispatch, [count](){
+            boost::this_fiber::sleep_for( std::chrono::milliseconds( 20) );
+            ++*count;
+        }).detach();
+        if ( ! terminates_thread) {
+            boost::fibers::use_scheduling_algorithm< boost::fibers::algo::round_robin >();
+            p->set_value();
+            result = finished();
+        }
+    });
+    BOOST_CHECK( terminated);
+    if ( terminates_thread) {
+        p->set_value();
+        result = finished();
+    }
+    stop.set_value();
+    other.join();
+    BOOST_CHECK( result);
+}
+
+void test_end_of_thread_leaves_fibers_with_deadline() {
+    test_leave_fibers_with_deadline( true);
+}
+
+void test_replaced_algorithm_leaves_fibers_with_deadline() {
+    test_leave_fibers_with_deadline( false);
+}
+
 // The last member has to execute the fibers that other threads have left, also if they still wait
 // when it terminates.
 void test_end_of_last_thread_with_waiting_fibers() {
@@ -709,14 +1114,14 @@ void test_end_of_last_thread_with_waiting_fibers() {
     std::promise< void > joined;
     std::promise< void > left;
     std::thread last( [&joined,&left](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         joined.set_value();
         // blocks the thread
         left.get_future().wait();
     });
     joined.get_future().wait();
     const bool terminated = terminates( [f,count](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         for ( int i = 0; i < fibers; ++i) {
             boost::fibers::fiber( boost::fibers::launch::dispatch, [f,count](){
                 f.wait();
@@ -743,12 +1148,12 @@ void test_last_thread_is_relieved() {
     std::thread other( [waiting,&stop](){
         waiting->get_future().wait();
         std::this_thread::sleep_for( std::chrono::milliseconds( 20) );
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         // blocks the thread
         stop.get_future().wait();
     });
     const bool terminated = terminates( [f,count,waiting](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         boost::fibers::fiber( boost::fibers::launch::dispatch, [f,count,waiting](){
             waiting->set_value();
             f.wait();
@@ -763,13 +1168,14 @@ void test_last_thread_is_relieved() {
 }
 
 // A terminating thread wakes its sleeping fiber after all other threads have left: it has to
-// execute the fiber itself.
+// execute the fiber itself. The fiber belongs to the thread, because it was suspended before the
+// thread has used the algorithm.
 void test_end_of_thread_with_sleeping_fiber() {
     std::atomic< int > count{ 0 };
     std::promise< void > joined;
     std::promise< void > left;
     std::thread other( [&joined,&left](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         joined.set_value();
         // blocks the thread
         left.get_future().wait();
@@ -777,12 +1183,12 @@ void test_end_of_thread_with_sleeping_fiber() {
     });
     joined.get_future().wait();
     std::thread t( [&count,&left](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
         boost::fibers::fiber( boost::fibers::launch::dispatch, [&count](){
             boost::this_fiber::sleep_for( std::chrono::milliseconds( 100) );
             boost::this_fiber::yield();
             ++count;
         }).detach();
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         left.set_value();
     });
     other.join();
@@ -822,7 +1228,7 @@ void test_end_of_thread_with_sleeping_fiber_while_last_thread_ends() {
     std::promise< void > left;
     std::thread other( [&count,&joined,&left](){
         boost::fibers::initialize_thread(
-            new shared_work( true),
+            new pool_algorithm( true),
             boost::fibers::make_stack_allocator_wrapper< slow_stack >( std::ref( count) ) );
         joined.set_value();
         // blocks the thread
@@ -831,11 +1237,11 @@ void test_end_of_thread_with_sleeping_fiber_while_last_thread_ends() {
     });
     joined.get_future().wait();
     std::thread t( [&count,&left](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
         boost::fibers::fiber( boost::fibers::launch::dispatch, [&count](){
             boost::this_fiber::sleep_for( std::chrono::milliseconds( 100) );
             ++count;
         }).detach();
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         left.set_value();
     });
     t.join();
@@ -852,7 +1258,7 @@ void test_wait_after_last_thread_was_relieved() {
     boost::fibers::promise< void > p;
     boost::fibers::future< void > f = p.get_future();
     std::thread t( [&](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         boost::fibers::fiber( boost::fibers::launch::post, [&](){
             started.set_value();
             while ( ! go) {
@@ -864,7 +1270,7 @@ void test_wait_after_last_thread_was_relieved() {
     });
     started.get_future().wait();
     std::thread( [](){
-        boost::fibers::use_scheduling_algorithm< shared_work >( true);
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
         boost::this_fiber::yield();
     }).join();
     go = true;
@@ -872,6 +1278,39 @@ void test_wait_after_last_thread_was_relieved() {
     p.set_value();
     t.join();
     BOOST_CHECK_EQUAL( 1, count);
+}
+
+// The only member uses another algorithm: it has to wake its fibers at their deadline.
+void test_replaced_algorithm_with_deadlines() {
+    std::atomic< int > slept{ 0 };
+    std::atomic< int > timeouts{ 0 };
+    std::atomic< int > notified{ 0 };
+    std::thread( [&](){
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
+        boost::fibers::promise< void > p;
+        boost::fibers::shared_future< void > f = p.get_future().share();
+        boost::fibers::fiber f1( boost::fibers::launch::dispatch, [&slept](){
+            boost::this_fiber::sleep_for( std::chrono::milliseconds( 20) );
+            ++slept;
+        });
+        auto wait_for = [&,f]( std::chrono::milliseconds timeout){
+            if ( boost::fibers::future_status::timeout == f.wait_for( timeout) ) {
+                ++timeouts;
+            } else {
+                ++notified;
+            }
+        };
+        boost::fibers::fiber f2( boost::fibers::launch::dispatch, wait_for, std::chrono::milliseconds( 20) );
+        boost::fibers::fiber f3( boost::fibers::launch::dispatch, wait_for, std::chrono::milliseconds( 60000) );
+        boost::fibers::use_scheduling_algorithm< boost::fibers::algo::round_robin >();
+        f1.join();
+        f2.join();
+        p.set_value();
+        f3.join();
+    }).join();
+    BOOST_CHECK_EQUAL( 1, slept);
+    BOOST_CHECK_EQUAL( 1, timeouts);
+    BOOST_CHECK_EQUAL( 1, notified);
 }
 
 // The only member uses another algorithm while another thread notifies its fibers: no fiber must
@@ -882,7 +1321,7 @@ void test_replaced_algorithm_while_notified() {
     std::shared_ptr< std::atomic< int > > count = std::make_shared< std::atomic< int > >( 0);
     const bool terminated = terminates( [count](){
         for ( int i = 0; i < rounds; ++i) {
-            boost::fibers::use_scheduling_algorithm< shared_work >( true);
+            boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
             std::vector< boost::fibers::promise< void > > promises( fibers);
             std::vector< boost::fibers::fiber > v;
             for ( boost::fibers::promise< void > & p : promises) {
@@ -918,7 +1357,7 @@ void test_stress() {
     int locked = 0;
     std::atomic< int > sum{ 0 };
     std::atomic< int > finished{ 0 };
-    run< shared_work >( 4, true, [&](){
+    run< pool_algorithm >( 4, true, [&](){
         boost::fibers::mutex mtx;
         boost::fibers::condition_variable cond;
         boost::fibers::buffered_channel< int > buffered{ 8 };
@@ -980,19 +1419,24 @@ void test_stress() {
 
 boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     boost::unit_test::test_suite * test =
-        BOOST_TEST_SUITE("Boost.Fiber: shared_work test suite");
+        BOOST_TEST_SUITE("Boost.Fiber: " BOOST_STRINGIZE( BOOST_FIBERS_TEST_ALGORITHM) " test suite");
 
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
     test->add( BOOST_TEST_CASE( & test_migrate_polling) );
     test->add( BOOST_TEST_CASE( & test_migrate_suspending) );
     test->add( BOOST_TEST_CASE( & test_main_fiber_is_pinned) );
-    test->add( BOOST_TEST_CASE( & test_timeout) );
+    test->add( BOOST_TEST_CASE( & test_deadline_while_thread_suspends) );
     test->add( BOOST_TEST_CASE( & test_terminated_while_awakened) );
 #if defined(BOOST_CONTEXT_MANAGE_EXCEPTION_STATE)
     test->add( BOOST_TEST_CASE( & test_exception) );
 #endif
     test->add( BOOST_TEST_CASE( & test_no_starvation) );
+    test->add( BOOST_TEST_CASE( & test_turn_of_main_fiber) );
+    test->add( BOOST_TEST_CASE( & test_idle_thread_is_suspended) );
+    test->add( BOOST_TEST_CASE( & test_terminating_thread_does_not_poll) );
     test->add( BOOST_TEST_CASE( & test_suspended_threads_are_resumed) );
+    test->add( BOOST_TEST_CASE( & test_suspended_threads_are_resumed_after_futile_search) );
+    test->add( BOOST_TEST_CASE( & test_suspended_threads_are_resumed_at_deadline) );
     test->add( BOOST_TEST_CASE( & test_end_of_last_thread) );
     test->add( BOOST_TEST_CASE( & test_end_of_thread_without_its_fiber) );
     test->add( BOOST_TEST_CASE( & test_replaced_algorithm) );
@@ -1005,11 +1449,17 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_end_of_thread_while_others_wait_no_own_fiber) );
     test->add( BOOST_TEST_CASE( & test_end_of_thread_while_others_wait_own_fiber) );
     test->add( BOOST_TEST_CASE( & test_notified_while_thread_is_busy) );
+    test->add( BOOST_TEST_CASE( & test_blocked_thread_while_others_are_busy) );
+    test->add( BOOST_TEST_CASE( & test_deadline_while_thread_is_busy_no_other_deadline) );
+    test->add( BOOST_TEST_CASE( & test_deadline_while_thread_is_busy_later_deadline) );
+    test->add( BOOST_TEST_CASE( & test_end_of_thread_leaves_fibers_with_deadline) );
+    test->add( BOOST_TEST_CASE( & test_replaced_algorithm_leaves_fibers_with_deadline) );
     test->add( BOOST_TEST_CASE( & test_end_of_last_thread_with_waiting_fibers) );
     test->add( BOOST_TEST_CASE( & test_last_thread_is_relieved) );
     test->add( BOOST_TEST_CASE( & test_end_of_thread_with_sleeping_fiber) );
     test->add( BOOST_TEST_CASE( & test_end_of_thread_with_sleeping_fiber_while_last_thread_ends) );
     test->add( BOOST_TEST_CASE( & test_wait_after_last_thread_was_relieved) );
+    test->add( BOOST_TEST_CASE( & test_replaced_algorithm_with_deadlines) );
     test->add( BOOST_TEST_CASE( & test_replaced_algorithm_while_notified) );
     test->add( BOOST_TEST_CASE( & test_stress) );
 #endif

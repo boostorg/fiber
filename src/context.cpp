@@ -488,6 +488,8 @@ void
 context::sleep_unlink() noexcept {
     BOOST_ASSERT( sleep_is_linked() );
     sleep_hook_.unlink();
+    // the context does not wait for the deadline any more
+    tp_ = (std::chrono::steady_clock::time_point::max)();
 }
 
 void
