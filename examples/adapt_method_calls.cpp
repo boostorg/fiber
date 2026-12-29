@@ -27,6 +27,9 @@ struct AsyncAPIBase {
 struct Response {
     typedef std::shared_ptr< Response > ptr;
 
+    // virtual destructor
+    virtual ~Response() = default;
+
     // called if the operation succeeds
     virtual void success( std::string const& data) = 0;
 
