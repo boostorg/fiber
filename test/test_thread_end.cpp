@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cstddef>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -78,14 +79,20 @@ void test_notify( void ( * fn)( boost::fibers::future< void > &) ) {
     algorithm_state state;
     boost::fibers::promise< void > p;
     boost::fibers::future< void > f = p.get_future();
+    std::promise< void > started;
+    std::thread other([&state,&p,&started](){
+        started.set_value();
+        while ( ! state.waiting) {
+            std::this_thread::yield();
+        }
+        p.set_value();
+    });
+    // on Windows no thread can start while another one waits for its fibers before it terminates
+    started.get_future().wait();
     std::thread t([&state,&f,fn](){
         boost::fibers::use_scheduling_algorithm< slow_notify >( state);
         fn( f);
     });
-    while ( ! state.waiting) {
-        std::this_thread::yield();
-    }
-    std::thread other([&p](){ p.set_value(); });
     t.join();
     BOOST_CHECK( state.destroyed);
     BOOST_CHECK( ! state.destroyed_while_notifying);
@@ -243,20 +250,24 @@ void test_signal_without_scheduler() {
     BOOST_CHECK( initialized);
 }
 
-struct at_thread_exit {
-    std::function< void() >     fn{};
+// Not a member of at_thread_exit: GCC emulates thread_local variables on Windows and might release
+// their memory before it calls the destructors.
+std::function< void() > signal_at_thread_exit;
 
+struct at_thread_exit {
     ~at_thread_exit() {
-        fn();
+        signal_at_thread_exit();
     }
 };
 
-// starts a thread that calls signal after its scheduler has been destroyed
+// Starts a thread that calls signal after its scheduler has been destroyed. The caller has to join
+// the thread before it starts another one.
 std::thread signal_after_scheduler( std::function< void() > signal) {
-    return std::thread( [signal](){
+    signal_at_thread_exit = signal;
+    return std::thread( [](){
         // constructed before the scheduler, therefore destroyed afterwards
         thread_local at_thread_exit guard;
-        guard.fn = signal;
+        (void)guard;
         boost::this_fiber::yield();
     });
 }

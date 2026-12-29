@@ -139,6 +139,14 @@ fiber of another thread ready, for instance by storing the result of a __promise
 by notifying a __condition__ or by closing a channel. It must not call a function that
 might suspend a fiber, this includes `lock()` of a mutex.]
 
+[important On Windows no other thread of the process can start or terminate while a
+terminating thread waits for its detached fibers: Windows holds the loader lock until
+the `thread_local` objects of the thread have been destroyed. If such a fiber depends
+on a thread that has to start or to terminate in the meantime, this results in a
+deadlock. This applies to threads of other libraries too, for instance to those that
+Boost.Asio uses for timers. Join the fiber before the main fiber of the thread returns.
+The main thread is not affected.]
+
 [heading Joining]
 
 In order to wait for a fiber to finish, the __join__ member function of the
