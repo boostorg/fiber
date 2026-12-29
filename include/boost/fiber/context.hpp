@@ -166,6 +166,8 @@ private:
     bool                                                timed_out_{ false };
     // passed to algorithm::awakened(), but not returned by algorithm::pick_next() yet
     bool                                                ready_{ false };
+    // the function of the fiber has been called
+    bool                                                started_;
     wait_queue                                          wait_queue_{};
 public:
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
@@ -194,6 +196,7 @@ private:
 
     context( std::size_t initial_count, type t, launch policy) noexcept :
         use_count_{ initial_count },
+        started_{ type::worker_context != t },
         tp_{ (std::chrono::steady_clock::time_point::max)() },
         type_{ t },
         policy_{ policy } {
@@ -299,6 +302,12 @@ public:
 
     bool is_resumable() const noexcept {
         return static_cast<bool>(c_);
+    }
+
+    // Returns false as long as the function of the fiber has not been called: it is not determined
+    // yet which thread executes it.
+    bool is_started() const noexcept {
+        return started_;
     }
 
     // returns max() unless *this waits with a deadline
@@ -572,14 +581,16 @@ private:
     boost::context::fiber
     run_( boost::context::fiber && c) {
         {
-            // fn and tpl must be destroyed before calling terminate()
-            auto fn = std::move( fn_);
-            auto arg = std::move( arg_);
 #if (defined(BOOST_USE_UCONTEXT)||defined(BOOST_USE_WINFIB))
+            // returns to the constructor, another thread might resume *this for the first time
             std::move( c).resume();
 #else
             boost::ignore_unused(c);
 #endif
+            started_ = true;
+            // fn and tpl must be destroyed before calling terminate()
+            auto fn = std::move( fn_);
+            auto arg = std::move( arg_);
 #if defined(BOOST_NO_CXX17_STD_APPLY)
            boost::context::detail::apply( std::move( fn), std::move( arg) );
 #else

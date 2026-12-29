@@ -669,6 +669,25 @@ test-suite asm :
                cxx11_variadic_templates ]
     : test_algorithm_asm ]
 
+[ run test_shared_launch.cpp :
+    : :
+    <context-impl>fcontext
+    [ requires cxx11_auto_declarations
+               cxx11_constexpr
+               cxx11_defaulted_functions
+               cxx11_final
+               cxx11_hdr_mutex
+               cxx11_hdr_thread
+               cxx11_hdr_tuple
+               cxx11_lambdas
+               cxx11_noexcept
+               cxx11_nullptr
+               cxx11_rvalue_references
+               cxx11_template_aliases
+               cxx11_thread_local
+               cxx11_variadic_templates ]
+    : test_shared_launch_asm ]
+
 [ run test_shared_work.cpp :
     : :
     <context-impl>fcontext
@@ -964,6 +983,13 @@ test-suite inline-asm :
     $(only-when-inline-asm-is-supported)
     $(inline-asm-cxx11-requires)
     : test_algorithm_inline_asm ]
+
+[ run test_shared_launch.cpp :
+    : :
+    <context-impl>inline-asm
+    $(only-when-inline-asm-is-supported)
+    $(inline-asm-cxx11-requires)
+    : test_shared_launch_inline_asm ]
 
 [ run test_shared_work.cpp :
     : :
@@ -1551,6 +1577,25 @@ test-suite native :
                cxx11_thread_local
                cxx11_variadic_templates ]
     : test_algorithm_native ]
+
+[ run test_shared_launch.cpp :
+    : :
+    <conditional>@native-impl
+    [ requires cxx11_auto_declarations
+               cxx11_constexpr
+               cxx11_defaulted_functions
+               cxx11_final
+               cxx11_hdr_mutex
+               cxx11_hdr_thread
+               cxx11_hdr_tuple
+               cxx11_lambdas
+               cxx11_noexcept
+               cxx11_nullptr
+               cxx11_rvalue_references
+               cxx11_template_aliases
+               cxx11_thread_local
+               cxx11_variadic_templates ]
+    : test_shared_launch_native ]
 
 [ run test_shared_work.cpp :
     : :
