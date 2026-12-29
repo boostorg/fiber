@@ -138,11 +138,9 @@ allocate and deallocate the buffer and to construct and destroy its elements.
 with an internal buffer of size `capacity`, using `allocator` for its storage.]]
 [[Throws:] [`fiber_error` or exceptions thrown by the allocator.]]
 [[Error Conditions:] [
-[*invalid_argument]: if `0==capacity || 0!=(capacity & (capacity-1))`.]]
-[[Notes:] [A `push()`, `push_wait_for()` or `push_wait_until()` will not block
-until the number of values in the channel becomes equal to `capacity`.
-The channel can hold only `capacity - 1` elements, otherwise it is
-considered to be full.]]
+[*invalid_argument]: if `2>capacity || 0!=(capacity & (capacity-1))`.]]
+[[Notes:] [The channel is full if it contains `capacity - 1` values. Until then
+`push()`, `push_wait_for()` and `push_wait_until()` do not block.]]
 ]
 
 [member_heading buffered_channel..close]

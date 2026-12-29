@@ -104,7 +104,7 @@ You must call [function_link use_scheduling_algorithm] or
 [function_link initialize_thread] at the start of each
 thread on which you want __boost_fiber__ to use your custom scheduler rather
 than its own default [class_link round_robin]. Specifically, you must call
-`use_scheduling_algorithm()` or `initialize_thread before performing
+`use_scheduling_algorithm()` or `initialize_thread()` before performing
 any other __boost_fiber__ operations on that thread.
 
 [main]
