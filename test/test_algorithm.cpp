@@ -436,6 +436,40 @@ void replace_algorithm_dispatch() {
     }).detach();
 }
 
+// The algorithm of the handler is not installed before the dispatcher-context is resumed. If a fiber
+// replaces the algorithm in the meantime, then its algorithm is the later one.
+void test_replaced_after_handler() {
+    typedef event_loop::handler_type    handler_type;
+
+    bool handled = false;
+    bool destroyed = false;
+    bool earlier_destroyed = false;
+    bool later_destroyed = false;
+    bool in_use = false;
+    run([&](){
+        boost::fibers::use_scheduling_algorithm< event_loop >(
+            [&handled,&earlier_destroyed](){
+                boost::fibers::use_scheduling_algorithm< event_loop >(
+                    handler_type(), handler_type(), earlier_destroyed);
+                handled = true;
+            },
+            handler_type(), destroyed);
+        boost::fibers::fiber f( boost::fibers::launch::post, [&](){
+            BOOST_CHECK( handled);
+            boost::fibers::use_scheduling_algorithm< event_loop >(
+                handler_type(), handler_type(), later_destroyed);
+            // resumes the dispatcher-context
+            boost::this_fiber::sleep_for( std::chrono::milliseconds( 1) );
+            in_use = ! later_destroyed;
+        });
+        boost::this_fiber::yield();
+        f.join();
+    });
+    BOOST_CHECK( destroyed);
+    BOOST_CHECK( earlier_destroyed);
+    BOOST_CHECK( in_use);
+}
+
 void test_replaced_by_handler() {
     check_replaced_by_handler( event_loop::handler_type(), replace_algorithm);
     check_replaced_by_handler( replace_algorithm, event_loop::handler_type() );
@@ -455,6 +489,7 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_properties_are_destroyed) );
     test->add( BOOST_TEST_CASE( & test_replaced_algorithm) );
     test->add( BOOST_TEST_CASE( & test_replaced_properties) );
+    test->add( BOOST_TEST_CASE( & test_replaced_after_handler) );
     test->add( BOOST_TEST_CASE( & test_replaced_by_handler) );
 
     return test;

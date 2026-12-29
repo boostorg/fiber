@@ -387,6 +387,8 @@ scheduler::set_algo( algo::algorithm::ptr_t algo) noexcept {
         next_algo_ = std::move( algo);
         return;
     }
+    // A completion handler might have replaced the algorithm before: this call is the later one.
+    next_algo_.reset();
     if ( algo_ == algo) {
         // nothing to replace, the loop below would never end
         return;
