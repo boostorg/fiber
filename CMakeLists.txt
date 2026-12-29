@@ -27,6 +27,8 @@ add_library(boost_fiber
   src/algo/algorithm.cpp
   src/algo/round_robin.cpp
   src/algo/shared_work.cpp
+  src/algo/stealing_algorithm.cpp
+  src/algo/work_stealing.cpp
   src/barrier.cpp
   src/condition_variable.cpp
   src/context.cpp

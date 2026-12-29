@@ -5,7 +5,8 @@
 //          http://www.boost.org/LICENSE_1_0.txt)
 //
 // Threads that use algo::shared_work execute the same fibers. A fiber migrates if it is resumed by
-// another thread than the one that has suspended it.
+// another thread than the one that has suspended it. test_work_stealing.cpp includes this file:
+// algo::work_stealing has to fulfill the same requirements.
 
 #include <atomic>
 #include <chrono>
@@ -25,9 +26,13 @@
 
 #include <boost/fiber/all.hpp>
 
+#if ! defined(BOOST_FIBERS_TEST_ALGORITHM)
+# define BOOST_FIBERS_TEST_ALGORITHM    shared_work
+#endif
+
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
-typedef boost::fibers::algo::shared_work    pool_algorithm;
-typedef std::chrono::steady_clock           clock_type;
+typedef boost::fibers::algo::BOOST_FIBERS_TEST_ALGORITHM    pool_algorithm;
+typedef std::chrono::steady_clock                           clock_type;
 
 // a failing test must not wait forever
 clock_type::time_point deadline() {
@@ -1167,6 +1172,54 @@ void test_last_thread_is_relieved() {
     BOOST_CHECK_EQUAL( 1, * count);
 }
 
+// replaced by another algorithm as soon as the thread resumes, like by a completion handler
+class replaced_after_suspend : public pool_algorithm {
+private:
+    bool    replaced_{ false };
+
+public:
+    replaced_after_suspend() :
+        pool_algorithm( true) {
+    }
+
+    void suspend_until( clock_type::time_point const& time_point) noexcept override {
+        pool_algorithm::suspend_until( time_point);
+        if ( ! replaced_) {
+            replaced_ = true;
+            boost::fibers::use_scheduling_algorithm< boost::fibers::algo::round_robin >();
+        }
+    }
+};
+
+// The last member uses another algorithm after a deadline was reached. The replaced one must not
+// become responsible for the pool: a terminating thread has to execute the fiber that it adds.
+void test_end_of_thread_after_last_member_was_replaced() {
+    std::shared_ptr< std::atomic< int > > count = std::make_shared< std::atomic< int > >( 0);
+    std::shared_ptr< std::promise< void > > left = std::make_shared< std::promise< void > >();
+    std::shared_ptr< std::promise< void > > replaced = std::make_shared< std::promise< void > >();
+    std::thread last( [left,replaced](){
+        left->get_future().wait();
+        boost::fibers::use_scheduling_algorithm< replaced_after_suspend >();
+        boost::fibers::fiber( boost::fibers::launch::dispatch, [](){
+            boost::this_fiber::sleep_for( std::chrono::milliseconds( 10) );
+        }).join();
+        replaced->set_value();
+    });
+    const bool terminated = terminates( [count,left,replaced](){
+        boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
+        boost::fibers::fiber( boost::fibers::launch::post, [count,left,replaced](){
+            // the main fiber has ended: this thread is not a member any more
+            left->set_value();
+            // blocks the thread
+            replaced->get_future().wait();
+            boost::fibers::fiber( boost::fibers::launch::post, [count](){ ++*count; }).detach();
+        }).detach();
+    });
+    last.join();
+    BOOST_CHECK( terminated);
+    BOOST_CHECK_EQUAL( 1, * count);
+}
+
 // A terminating thread wakes its sleeping fiber after all other threads have left: it has to
 // execute the fiber itself. The fiber belongs to the thread, because it was suspended before the
 // thread has used the algorithm.
@@ -1456,6 +1509,7 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_replaced_algorithm_leaves_fibers_with_deadline) );
     test->add( BOOST_TEST_CASE( & test_end_of_last_thread_with_waiting_fibers) );
     test->add( BOOST_TEST_CASE( & test_last_thread_is_relieved) );
+    test->add( BOOST_TEST_CASE( & test_end_of_thread_after_last_member_was_replaced) );
     test->add( BOOST_TEST_CASE( & test_end_of_thread_with_sleeping_fiber) );
     test->add( BOOST_TEST_CASE( & test_end_of_thread_with_sleeping_fiber_while_last_thread_ends) );
     test->add( BOOST_TEST_CASE( & test_wait_after_last_thread_was_relieved) );
