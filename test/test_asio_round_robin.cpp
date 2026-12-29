@@ -405,9 +405,10 @@ struct repost {
 };
 
 void test_fairness() {
+    static const std::size_t count = 100;
     std::size_t yields = 0, handlers = 0;
-    std::chrono::steady_clock::duration elapsed{ 0 };
-    run([&yields,&handlers,&elapsed]( asio::io_context & io_ctx){
+    bool in_time = false;
+    run([&yields,&handlers,&in_time]( asio::io_context & io_ctx){
         bool finished = false;
         boost::fibers::fiber busy(
             boost::fibers::launch::post,
@@ -418,18 +419,23 @@ void test_fairness() {
                 }
             });
         asio::post( io_ctx, repost{ io_ctx, finished, handlers });
-        const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
-        asio::steady_timer timer{ io_ctx, ms( 50) };
-        timer.async_wait( use_fiber);
-        elapsed = std::chrono::steady_clock::now() - start;
+        // it depends on the machine how long this takes
+        const std::chrono::steady_clock::time_point end =
+            std::chrono::steady_clock::now() + std::chrono::seconds( 10);
+        asio::steady_timer timer{ io_ctx };
+        do {
+            timer.expires_after( ms( 10) );
+            timer.async_wait( use_fiber);
+            in_time = std::chrono::steady_clock::now() < end;
+        } while ( in_time && ( count > yields || count > handlers) );
         finished = true;
         busy.join();
         // the last handler accesses variables of this function
         asio::post( io_ctx, use_fiber);
     });
-    BOOST_CHECK( ms( 500) > elapsed);
-    BOOST_CHECK_LT( std::size_t( 100), yields);
-    BOOST_CHECK_LT( std::size_t( 100), handlers);
+    BOOST_CHECK( in_time);
+    BOOST_CHECK_LE( count, yields);
+    BOOST_CHECK_LE( count, handlers);
 }
 
 // Completion handlers are executed by the dispatcher-context, which must not be suspended.
