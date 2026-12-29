@@ -15,6 +15,14 @@
 #include "boost/fiber/scheduler.hpp"
 #include "boost/fiber/algo/round_robin.hpp"
 
+// GCC emulates thread_local variables on Windows. At the end of a thread the memory of these
+// variables might be released before the destructors are executed: a variable that is accessed
+// after that is zero again.
+#if defined(__MINGW32__) && defined(__GLIBCXX__)
+# define BOOST_FIBERS_EMULATED_TLS
+# include <cxxabi.h>
+#endif
+
 #ifdef BOOST_HAS_ABI_HEADERS
 #  include BOOST_ABI_PREFIX
 #endif
@@ -78,11 +86,24 @@ struct context_initializer {
         }
     }
 
+#if defined(BOOST_FIBERS_EMULATED_TLS)
+    // called at the end of the thread instead of the destructor
+    static void _GLIBCXX_CDTOR_CALLABI at_thread_exit( void * main_ctx) {
+        if ( nullptr == active_) {
+            // the variables were released, active() must not create another scheduler
+            active_ = static_cast< context * >( main_ctx);
+            counter_ = 1;
+        }
+        deinitialize();
+        counter_ = 0;
+    }
+#else
     ~context_initializer() {
         if ( 0 == --counter_) {
             deinitialize();
         }
     }
+#endif
 
     void initialize()
     {
@@ -101,9 +122,12 @@ struct context_initializer {
         sched->attach_main_context( main_ctx);
         // create and attach dispatcher context to scheduler
         sched->attach_dispatcher_context( make_context_on_stack< dispatcher_context >( std::move( salloc) ) );
+#if defined(BOOST_FIBERS_EMULATED_TLS)
+        abi::__cxa_thread_atexit( & context_initializer::at_thread_exit, main_ctx, nullptr);
+#endif
     }
 
-    void deinitialize()
+    static void deinitialize()
     {
         context * main_ctx = active_;
         if ( BOOST_UNLIKELY( ! main_ctx->is_context( type::main_context) ) ) {

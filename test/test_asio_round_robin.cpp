@@ -286,6 +286,12 @@ void test_drain() {
     io_context_ptr io_ctx = std::make_shared< asio::io_context >();
     std::thread([&io_ctx,&completed,&consumed](){
         boost::fibers::use_scheduling_algorithm< round_robin >( io_ctx);
+        {
+            // On Windows another thread manages the timers. It can not start while this thread
+            // waits for its fiber before it terminates.
+            asio::steady_timer timer{ * io_ctx, ms( 1) };
+            timer.async_wait( use_fiber);
+        }
         // the thread terminates while the fiber is suspended
         boost::fibers::fiber(
             boost::fibers::launch::dispatch,
@@ -621,13 +627,9 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_stop) );
     test->add( BOOST_TEST_CASE( & test_cancel) );
     test->add( BOOST_TEST_CASE( & test_exclusive_attach) );
-#if ! defined(__MINGW32__) || defined(__clang__)
-    // MinGW GCC: the scheduler is not destroyed at thread exit, because the
-    // emulated TLS was already released
     test->add( BOOST_TEST_CASE( & test_reattach) );
     test->add( BOOST_TEST_CASE( & test_drain) );
     test->add( BOOST_TEST_CASE( & test_handler_fss) );
-#endif
     test->add( BOOST_TEST_CASE( & test_foreign_io_context) );
     test->add( BOOST_TEST_CASE( & test_idle) );
     test->add( BOOST_TEST_CASE( & test_wakeup_during_poll) );
