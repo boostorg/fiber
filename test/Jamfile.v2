@@ -53,6 +53,18 @@ rule native-impl ( properties * )
     return $(result) ;
 }
 
+rule fcontext-impl ( properties * )
+{
+    # Boost.Context always uses WinFiber on Windows ARM64, unless inline-asm is requested
+    if ( <target-os>windows in $(properties) &&
+         <architecture>arm in $(properties) &&
+         <address-model>64 in $(properties) )
+    {
+        return <build>no ;
+    }
+    return <context-impl>fcontext ;
+}
+
 
 # inline-asm does not support every compiler and platform, ask the probe of Boost.Context
 local only-when-inline-asm-is-supported =
@@ -82,7 +94,7 @@ local inline-asm-cxx11-requires =
 test-suite asm :
 [ run test_fiber_post.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -101,7 +113,7 @@ test-suite asm :
 
 [ run test_fiber_dispatch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -120,7 +132,7 @@ test-suite asm :
 
 [ run test_mutex_post.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -139,7 +151,7 @@ test-suite asm :
 
 [ run test_mutex_dispatch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -158,7 +170,7 @@ test-suite asm :
 
 [ run test_condition_variable_any_post.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -177,7 +189,7 @@ test-suite asm :
 
 [ run test_condition_variable_any_dispatch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -196,7 +208,7 @@ test-suite asm :
 
 [ run test_condition_variable_post.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -215,7 +227,7 @@ test-suite asm :
 
 [ run test_condition_variable_dispatch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -234,7 +246,7 @@ test-suite asm :
 
 [ run test_barrier_post.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -253,7 +265,7 @@ test-suite asm :
 
 [ run test_barrier_dispatch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -272,7 +284,7 @@ test-suite asm :
 
 [ run test_buffered_channel_post.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -291,7 +303,7 @@ test-suite asm :
 
 [ run test_buffered_channel_dispatch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -310,7 +322,7 @@ test-suite asm :
 
 [ run test_unbuffered_channel_post.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -329,7 +341,7 @@ test-suite asm :
 
 [ run test_unbuffered_channel_dispatch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -348,7 +360,7 @@ test-suite asm :
 
 [ run test_fss_post.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -367,7 +379,7 @@ test-suite asm :
 
 [ run test_fss_dispatch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -386,7 +398,7 @@ test-suite asm :
 
 [ run test_promise_post.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -405,7 +417,7 @@ test-suite asm :
 
 [ run test_promise_dispatch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -424,7 +436,7 @@ test-suite asm :
 
 [ run test_future_post.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -443,7 +455,7 @@ test-suite asm :
 
 [ run test_future_dispatch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -462,7 +474,7 @@ test-suite asm :
 
 [ run test_shared_future_post.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -481,7 +493,7 @@ test-suite asm :
 
 [ run test_shared_future_dispatch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -500,7 +512,7 @@ test-suite asm :
 
 [ run test_packaged_task_post.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -519,7 +531,7 @@ test-suite asm :
 
 [ run test_packaged_task_dispatch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -538,7 +550,7 @@ test-suite asm :
 
 [ run test_async_post.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -557,7 +569,7 @@ test-suite asm :
 
 [ run test_async_dispatch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -576,7 +588,7 @@ test-suite asm :
 
 [ run test_one_shot_event.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -595,7 +607,7 @@ test-suite asm :
 
 [ run test_fiber_end.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -614,7 +626,7 @@ test-suite asm :
 
 [ run test_thread_end.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -633,7 +645,7 @@ test-suite asm :
 
 [ run test_exit.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -652,7 +664,7 @@ test-suite asm :
 
 [ run test_algorithm.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -671,7 +683,7 @@ test-suite asm :
 
 [ run test_shared_launch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -690,7 +702,7 @@ test-suite asm :
 
 [ run test_shared_work.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -709,7 +721,7 @@ test-suite asm :
 
 [ run test_work_stealing.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -728,7 +740,7 @@ test-suite asm :
 
 [ run test_spinlock.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -747,7 +759,7 @@ test-suite asm :
 
 [ run test_no_atomics.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -1640,7 +1652,7 @@ test-suite native :
 test-suite extra-asm :
 [ run test_mutex_mt_post.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -1659,7 +1671,7 @@ test-suite extra-asm :
 
 [ run test_mutex_mt_dispatch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -1678,7 +1690,7 @@ test-suite extra-asm :
 
 [ run test_condition_mt_post.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -1697,7 +1709,7 @@ test-suite extra-asm :
 
 [ run test_condition_mt_dispatch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -1716,7 +1728,7 @@ test-suite extra-asm :
 
 [ run test_future_mt_post.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -1735,7 +1747,7 @@ test-suite extra-asm :
 
 [ run test_future_mt_dispatch.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -1924,7 +1936,7 @@ explicit ws2_32 mswsock ;
 test-suite asio :
 [ run test_asio_use_fiber.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     <library>/boost/fiber//boost_fiber_asio
     <target-os>windows:<library>ws2_32
     <target-os>windows:<library>mswsock
@@ -1947,7 +1959,7 @@ test-suite asio :
 
 [ run test_asio_round_robin.cpp :
     : :
-    <context-impl>fcontext
+    <conditional>@fcontext-impl
     <library>/boost/fiber//boost_fiber_asio
     <target-os>windows:<library>ws2_32
     <target-os>windows:<library>mswsock
