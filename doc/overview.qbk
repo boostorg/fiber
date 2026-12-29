@@ -58,6 +58,10 @@ resource. This can be particularly important when introducing concurrency in
 legacy code. You can safely spawn fibers running old code, using asynchronous
 I/O to interleave execution.
 
+This does not apply to the schedulers __shared_launch__, __shared_work__ and
+__work_stealing__: fibers that were launched by one thread might be executed by several
+threads at the same time. Protect the data that they share.
+
 In effect, fibers provide a natural way to organize concurrent code based on
 asynchronous I/O. Instead of chaining together completion handlers, code
 running on a fiber can make what looks like a normal blocking function call.
@@ -74,9 +78,10 @@ The default scheduler keeps a fiber on the thread that launched it: it might be
 unblocked (see [link blocking Blocking] below) by some other thread, but that
 only transitions the fiber from ["blocked] to ["ready] on its current thread
 [mdash] it does not cause the fiber to resume on the thread that unblocked it.
-The scheduler __shared_work__ optionally shares ready worker fibers between all
-threads that installed it; a fiber can then resume on another participating
-thread.
+The schedulers __shared_work__ and __work_stealing__ optionally share ready worker
+fibers between all threads that installed them; a fiber can then resume on another
+participating thread. The scheduler __shared_launch__ only shares fibers that are not
+started yet: a fiber remains on the thread that has started it.
 
 [warning A fiber that is resumed by another thread must not rely on
 `thread_local` variables, `errno`, `std::this_thread::get_id()` or other
@@ -87,9 +92,9 @@ thread it left. See [link migration Fibers and Threads].]
 [#thread_local_storage]
 [heading thread-local storage]
 A `thread_local` variable belongs to the executing thread and is shared among
-all fibers running on that thread. With __shared_work__ a fiber can execute on
-different threads over its lifetime, so it must not rely on `thread_local`
-storage; use __fsp__ for state that belongs to a fiber.
+all fibers running on that thread. With __shared_work__ or __work_stealing__ a fiber
+can execute on different threads over its lifetime, so it must not rely on
+`thread_local` storage; use __fsp__ for state that belongs to a fiber.
 
 [#cross_thread_sync]
 [heading BOOST_FIBERS_NO_ATOMICS]
@@ -98,7 +103,8 @@ safely synchronize fibers running on different threads. However, this level of
 synchronization can be removed (for performance) by building the library with
 [*`BOOST_FIBERS_NO_ATOMICS`] defined. When the library is built with that macro,
 the application has to define it too, and you must ensure that all the fibers
-referencing a particular synchronization object are running in the same thread.
+referencing a particular synchronization object are running in the same thread. The
+schedulers __shared_launch__, __shared_work__ and __work_stealing__ are not available.
 Please see [link synchronization Synchronization].
 
 [#blocking]

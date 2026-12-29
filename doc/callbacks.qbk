@@ -216,9 +216,9 @@ Some details need attention:
 * The completion handler might be called by another thread, but it does not
   resume the fiber itself. With __round_robin__ it passes the fiber to the
   scheduler that owns the fiber, and this scheduler resumes it on its own thread.
-  With __shared_work__ it passes the fiber to the shared queue, and the next resume
-  may be on another thread (apply the warning in [link migration Fibers and
-  Threads]).
+  With __shared_work__ and __work_stealing__ it makes the fiber available to all
+  participating threads, and the next resume may be on another thread (apply the
+  warning in [link migration Fibers and Threads]).
 * As soon as the fiber is ready, it might return from `initiate()` and destroy
   `state`. Therefore the completion handler does not access `state` any more after
   it has made the fiber ready.

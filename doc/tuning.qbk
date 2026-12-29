@@ -37,23 +37,35 @@ thread are possible that can be implemented on behalf of __algo__.
 
 A scheduler does not move fibers between threads unless it shares them: the
 default schedulers resume each fiber on its original thread (see [link migration
-Fibers and Threads]). Distribute tasks instead, or let __shared_work__ share
-ready fibers [footnote 1024cores.net:
+Fibers and Threads]). Distribute tasks instead, or use a scheduler that shares
+fibers [footnote 1024cores.net:
 [@http://www.1024cores.net/home/scalable-architecture/task-scheduling-strategies Task Scheduling Strategies]]:
 
 * work-sharing: the threads take tasks from a common queue, for instance a
   [template_link buffered_channel] (see [link worker Running with worker threads]),
   or ready fibers are shared directly by the scheduler __shared_work__
 
+* work-stealing: each thread has its own queue of ready fibers, a thread without ready
+  fibers takes some from another thread; implemented by the scheduler __work_stealing__
+
 * work-distribution: tasks are proactively distributed to idle threads or threads
   with low load, for instance through one channel per thread
 
 __shared_work__ keeps one common ready queue that all participating threads push
-to and pop from. This adds contention on the global queue and makes the ready
-fibers migrate between threads, so they must not use `thread_local` storage (see
-[link migration Fibers and Threads]). Distributing tasks through channels keeps
-every fiber on its thread and is the safe option when fibers need thread-local
-state.
+to and pop from. The threads compete for its lock: additional threads do not increase the
+number of context switches per second. A wait with a timeout occupies the lock for a longer
+time than a wait without one. Therefore __shared_work__ is suitable for fibers that run for a
+longer time between two suspensions. __work_stealing__ avoids this contention: its
+threads only interact if one of them runs out of ready fibers, if fibers of different
+threads notify each other, or at a deadline.
+
+Both make the ready fibers migrate between threads, so they must not use `thread_local`
+storage (see [link migration Fibers and Threads]). Distributing tasks through channels
+keeps every fiber on its thread and is the safe option when fibers need thread-local
+state. The scheduler __shared_launch__ does the same with fibers instead of tasks: a
+thread without ready fibers takes a fiber that is not started yet. The load is not
+balanced any more after the fibers were started, so it is suitable for many fibers with a
+short lifetime.
 
 
 [heading TTAS locks]

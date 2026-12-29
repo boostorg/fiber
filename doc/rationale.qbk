@@ -92,16 +92,20 @@ See also [link condition_variable_spurious_wakeups No Spurious Wakeups].
 
 [heading migrating fibers between threads]
 
-The default schedulers keep a fiber on its thread. The scheduler __shared_work__
-optionally shares ready worker fibers between all threads that installed it, so
-a fiber can be resumed by another thread. Migration is opt-in because the
+The default schedulers keep a fiber on its thread. The schedulers __shared_work__
+and __work_stealing__ optionally share ready worker fibers between all threads that
+installed them, so a fiber can be resumed by another thread. Migration is opt-in because the
 compiler may keep the address of a `thread_local` variable while a function is
 suspended: after a migration the function would access the variable of another
 thread. A migrating fiber must therefore not use `thread_local` storage (see
 [link migration Fibers and Threads]).
 
-`shared_work` is the only migrating scheduler that was re-introduced;
-`work_stealing` and `numa::work_stealing` remain removed.
+The scheduler __shared_launch__ distributes fibers without migration: another thread
+can take a fiber that is not started yet, but not a started one.
+
+The class __work_stealing__ of former releases required the number of threads, and no
+thread could terminate before the others. Now threads can join and leave at any time.
+`numa::work_stealing` remains removed.
 
 
 [heading support for Boost.Asio]

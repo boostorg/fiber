@@ -179,10 +179,10 @@ any non-migrating scheduler a fiber that waits for an operation still belongs to
 its thread: the handler passes the fiber to the scheduler that owns it. The fiber
 continues in the same thread, so code that uses `thread_local` variables can
 wait for operations (the variables are shared by all fibers of the thread, so
-other fibers might modify them in the meantime). With __shared_work__ the handler
-puts the ready fiber into the shared queue and the fiber may resume on another
-participating thread; apply the warning about `thread_local` variables in [link
-migration Fibers and Threads] and use __fsp__, not `thread_local`.
+other fibers might modify them in the meantime). With __shared_work__ and
+__work_stealing__ the handler makes the fiber available to all participating threads and
+the fiber may resume on another one; apply the warning about `thread_local` variables
+in [link migration Fibers and Threads] and use __fsp__, not `thread_local`.
 
 Only __asio_round_robin__ executes completion handlers. With another scheduler a
 different thread has to run the `io_context`:
@@ -319,10 +319,10 @@ fibers becomes ready.
 
 A fiber can wait for an operation of an `io_context` that is driven by another
 thread. The other thread executes the completion handler; with a non-migrating
-scheduler the fiber continues in its own thread, with __shared_work__ it may be
-resumed on another participating thread (see [link migration Fibers and
-Threads]). The other thread must not terminate before the operation has
-completed.
+scheduler the fiber continues in its own thread, with __shared_work__ and
+__work_stealing__ it may be resumed on another participating thread (see [link
+migration Fibers and Threads]). The other thread must not terminate before the
+operation has completed.
 
 
 [heading Shutdown]

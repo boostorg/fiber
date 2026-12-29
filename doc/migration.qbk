@@ -37,10 +37,23 @@ before and after a call that may suspend: evaluate it before the suspension, or
 in a function that is entered after the resume.
 
 The scheduler resumes fibers. A __fiber__ object is a handle that may be moved to
-another thread for __join__ or __detach__. With __shared_work__ a fiber can end
-on another thread than it started, and its stack is released on the thread where
+another thread for __join__ or __detach__. With __shared_work__ and __work_stealing__ a
+fiber can end on another thread than it started, and its stack is released on the thread where
 it ends or by the thread that drops the last handle (see [link stack Stack
 allocation]). Destroying a joinable __fiber__ terminates the program.
+]
+
+[heading Schedulers and threads]
+
+[table
+    [[Scheduler] [Which thread resumes a fiber?] [`thread_local` variables, `errno`]]
+    [[__round_robin__, __asio_round_robin__] [the thread that has launched it] [usable]]
+    [[__shared_launch__] [the thread that has started it, this might be another thread than the
+      one that has launched it] [usable]]
+    [[__shared_work__] [each time any participating thread, all ready fibers are stored in one queue]
+      [not usable after the fiber was suspended]]
+    [[__work_stealing__] [the same, but each thread has its own queue and steals fibers from other
+      threads if it is empty] [not usable after the fiber was suspended]]
 ]
 
 [heading A fiber stays on its thread with the default schedulers]
@@ -58,45 +71,70 @@ A fiber also ends on its own thread. A __fiber__ object can be moved to another
 thread, and this thread can call __join__ or __detach__. It does not resume the fiber,
 but it might deallocate the stack of the fiber (see [link stack Stack allocation]).
 
-[heading Optional migration with shared_work]
+[heading Share fibers that are not started]
 
-The scheduler __shared_work__ makes ready worker fibers available to all threads
-that installed the algorithm. A ready worker fiber can be resumed by any
-participating thread: it yields or is made ready (including by a wake from
-another thread), enters the shared queue and is resumed by the next thread that
-takes it. The main fiber and the dispatcher fiber of a thread are pinned: they
-never migrate and never enter the shared queue.
+The scheduler __shared_launch__ shares a fiber until it is started. A thread without
+ready fibers takes a fiber that another thread has launched, and executes it till its
+end. A started fiber does not migrate: the warning at the top of this section does not
+apply, and the restriction of P0876 is fulfilled.
+
+        boost::fibers::use_scheduling_algorithm< boost::fibers::algo::shared_launch >();
+
+The following rules apply:
+
+* A fiber that is launched with `launch::dispatch` is started immediately. Therefore it is
+  always executed by the thread that launches it.
+* A thread is responsible for the fibers that it has launched, till another thread has
+  started them, and for those that it has started. If its main function returns, then it
+  executes these fibers before it terminates. It does not start fibers of other threads any
+  more.
+* A thread starts a fiber of another thread only if none of its own fibers is ready. A main
+  fiber that calls __yield__ in a loop is always ready.
+* The load is distributed when a fiber is started, but not later. A thread that is busy or
+  blocked, for instance in `std::thread::join()`, delays the fibers that it has started.
+* A fiber that is launched with `launch::post` must not wait for the end of a participating
+  thread: this thread might have started it and would wait for the fiber. Launch it with
+  `launch::dispatch` instead.
+* A thread also executes its remaining fibers while it terminates. At this time some of its
+  `thread_local` objects are already destroyed (see [link detached_threads Detaching]).
+
+[heading Optional migration with shared_work and work_stealing]
+
+The schedulers __shared_work__ and __work_stealing__ make ready worker fibers available
+to all threads that installed the same algorithm. A ready worker fiber can be resumed by
+any participating thread: it yields or is made ready (including by a wake from another
+thread) and is resumed by the next thread that takes it. The main fiber and the
+dispatcher fiber of a thread are pinned: they never migrate.
 
 A thread joins the pool by calling
 [function_link use_scheduling_algorithm] as
-`use_scheduling_algorithm< algo::shared_work >( true);`. The call can be made
+`use_scheduling_algorithm< algo::shared_work >();`. The call can be made
 when the thread already runs fibers: the scheduler of the thread is replaced and
-its ready fibers move to `shared_work`. `true` makes an idle thread block in
-`suspend_until()` instead of polling the shared queue; the default `false`
-polls.
+its ready fibers move to the pool. A fiber that waits at this moment still belongs to
+the thread, it moves to the pool after it has been notified.
 
-The scheduler maintains these rules:
+A thread without ready fibers blocks in `suspend_until()`. If `false` is passed as
+argument, then it polls instead: it reacts faster, but occupies a CPU.
 
-* A member thread that suspends is woken when a fiber is pushed into the shared
-  queue and when another thread passes on a wake-up after it picked a pinned
-  fiber.
-* Pinned contexts (main and dispatcher) get a turn after at most as many shared
-  picks as the number of ready shared fibers when they were selected, so
+Both schedulers maintain these rules:
+
+* A member thread that suspends is woken when a fiber is ready and no other thread takes
+  it immediately.
+* Pinned contexts (main and dispatcher) get a turn after at most 64 other fibers, so
   sleeping fibers, fibers notified by another thread and the main fiber are not
   starved.
-* A fiber that waits without a deadline does not belong to a thread. The thread
-  that notifies the fiber pushes it into the shared queue, even if this thread is
-  not a member. The fiber is resumed although the thread that has suspended it
-  might be busy.
-* A fiber that sleeps or waits with a deadline (`sleep_for()`, `wait_for()`,
-  `try_lock_until()` ...) belongs to the thread that has suspended it, till it is
-  ready: this thread has to wake it at the deadline.
-* A thread that returns from its main function leaves the shared fibers to the
-  other member threads, whether they are ready or wait. It only waits for its own
-  fibers that have a deadline.
-* The last member executes all remaining shared fibers before it terminates, also
-  those that still wait and those that were launched by other threads. If another
-  thread installs the algorithm in the meantime, then this thread takes over.
+* A fiber that waits or sleeps does not belong to a thread. The thread that notifies the
+  fiber makes it available to the member threads, even if it is not a member itself. The
+  fiber is resumed although the thread that has suspended it might be busy. The same
+  applies to a fiber that reaches its deadline (`sleep_for()`, `wait_for()`,
+  `try_lock_until()` ...): one of the suspended threads waits for the next deadline of all
+  fibers.
+* A thread that returns from its main function leaves its fibers to the other member
+  threads, whether they are ready, wait or sleep. It only waits for the fibers that were
+  already suspended when it installed the algorithm.
+* The last member executes all remaining fibers before it terminates, also those that
+  still wait and those that were launched by other threads. If another thread installs the
+  algorithm in the meantime, then this thread takes over.
 * A detached fiber must not wait for the end of a member thread, for instance for a
   value that is stored after `std::thread::join()`. If this thread is the last
   member, then it waits for the fiber and the fiber waits for the thread. This does
@@ -104,12 +142,26 @@ The scheduler maintains these rules:
   either with __join__ or for a result of the detached fiber: then this thread
   remains a member and executes the fiber. It is not sufficient if a worker fiber
   waits, because worker fibers do not keep a thread in the pool.
-* A thread that replaces the algorithm takes its main fiber and its fibers with a
-  deadline along. The last member takes all shared fibers along.
+* A thread that replaces the algorithm only takes its main fiber along. The last member
+  takes all fibers of the pool along.
 * A thread that blocks outside the scheduler (for example in `std::mutex::lock`
-  or in `std::thread::join`) resumes neither its main fiber nor its fibers that
-  have a deadline. It is still a member: another thread that terminates leaves the
-  shared fibers to it.
+  or in `std::thread::join`) does not resume its main fiber. It is still a member: another
+  thread that terminates leaves its fibers to it.
+
+The schedulers differ in the way they store the ready fibers:
+
+* `shared_work` has one queue. The fibers are resumed in the order in which they became
+  ready. The threads compete for the lock of the queue: the pool as a whole executes a
+  limited number of context switches per second, more threads do not increase it.
+* `work_stealing` has one queue per thread. A thread adds fibers to its own queue. If it is
+  empty, then the thread takes half of the ready fibers from another thread. The
+  number of context switches per second increases with the number of threads. There is no
+  common order: a fiber only waits for the other fibers in the queue of its thread. If this
+  thread is blocked, then other threads take the fibers, even if they have ready fibers of
+  their own.
+
+Use `work_stealing` if there are many threads, or if the fibers run only for some
+microseconds between two suspensions.
 
 [heading Example of work sharing]
 
@@ -145,9 +197,9 @@ fiber from the scheduler of this thread and pushes it into the shared queue.
 
 [awakened_ws]
 
-A fiber that waits without a deadline is detached as soon as it is suspended (see
-[member_link shared_work..suspended_]). The thread that notifies it pushes it into
-the shared queue without a call of __algo_awakened__.
+A fiber that waits is detached as soon as it is suspended (see [member_link
+shared_work..suspended_]). The thread that notifies it pushes it into the shared queue
+without a call of __algo_awakened__.
 
 When __algo_pick_next__ is called inside a thread, a shared fiber is dequeued,
 attached to this thread's scheduler and resumed in this thread.
@@ -197,6 +249,7 @@ has its own scheduler and its own fibers:
 * Transfer a task before a fiber executes it. In section [link worker Running with
   worker threads] the worker threads take tasks from a channel. If several worker
   threads share a channel, a thread without work takes the next task.
+* Let the scheduler __shared_launch__ distribute the fibers when they are started.
 * Launch a fiber on the thread that is to execute it. A thread that uses the
   scheduler __asio_round_robin__ executes completion handlers posted by other
   threads, and a completion handler can launch a fiber (see [link asio Integrating
