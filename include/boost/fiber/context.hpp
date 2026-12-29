@@ -15,6 +15,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <new>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -575,28 +576,43 @@ intrusive_ptr< context > make_context_on_stack( StackAlloc && salloc, Args && ..
 template< typename Fn, typename ... Arg >
 class worker_context : public context {
 private:
-    typename std::decay< Fn >::type                     fn_;
-    std::tuple< Arg ... >                               arg_;
+    struct task {
+        typename std::decay< Fn >::type     fn;
+        std::tuple< Arg ... >               arg;
+
+        task( Fn && fn_, Arg && ... arg_) :
+            fn( std::forward< Fn >( fn_) ),
+            arg( std::forward< Arg >( arg_) ... ) {
+        }
+    };
+
+    struct destroy_task {
+        void operator()( task * t) const {
+            t->~task();
+        }
+    };
+
+    alignas( task) unsigned char                        storage_[sizeof( task)];
+    // stored in storage_
+    std::unique_ptr< task, destroy_task >               task_;
 
     boost::context::fiber
     run_( boost::context::fiber && c) {
-        {
 #if (defined(BOOST_USE_UCONTEXT)||defined(BOOST_USE_WINFIB))
-            // returns to the constructor, another thread might resume *this for the first time
-            std::move( c).resume();
+        // returns to the constructor, another thread might resume *this for the first time
+        std::move( c).resume();
 #else
-            boost::ignore_unused(c);
+        boost::ignore_unused(c);
 #endif
-            started_ = true;
-            // fn and tpl must be destroyed before calling terminate()
-            auto fn = std::move( fn_);
-            auto arg = std::move( arg_);
+        started_ = true;
 #if defined(BOOST_NO_CXX17_STD_APPLY)
-           boost::context::detail::apply( std::move( fn), std::move( arg) );
+        boost::context::detail::apply( std::move( task_->fn), std::move( task_->arg) );
 #else
-           std::apply( std::move( fn), std::move( arg) );
+        std::apply( std::move( task_->fn), std::move( task_->arg) );
 #endif
-        }
+        // The function and its arguments belong to the execution of the fiber: their destructors
+        // might suspend it and must have returned before join() returns.
+        task_.reset();
         // terminate context
         return terminate();
     }
@@ -607,8 +623,8 @@ public:
                     std::unique_ptr< fiber_properties > && properties,
                     Fn && fn, Arg ... arg) :
             context{ 1, type::worker_context, policy },
-            fn_( std::forward< Fn >( fn) ),
-            arg_( std::forward< Arg >( arg) ... ) {
+            task_{ ::new ( static_cast< void * >( storage_) )
+                       task( std::forward< Fn >( fn), std::forward< Arg >( arg) ... ) } {
         if ( properties) {
             properties->set_context( this);
             set_properties( properties.release() );

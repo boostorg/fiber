@@ -134,6 +134,29 @@ void test_function_throws_on_copy() {
     BOOST_CHECK_EQUAL( 1, state.deallocated.load() );
 }
 
+// can only be copied, like a lambda expression that has captured a const variable
+struct copied {
+    std::shared_ptr< int >  resource;
+
+    explicit copied( std::shared_ptr< int > const& resource_) :
+        resource( resource_) {
+    }
+
+    copied( copied const&) = default;
+
+    void operator()( copied const&) {
+    }
+};
+
+// the function and its arguments must not live until the fiber is joined
+void test_function_is_destroyed_by_fiber() {
+    std::shared_ptr< int > resource = std::make_shared< int >( 0);
+    boost::fibers::fiber f( boost::fibers::launch::dispatch, copied( resource), copied( resource) );
+    // the fiber has ended
+    BOOST_CHECK_EQUAL( 1, resource.use_count() );
+    f.join();
+}
+
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
 void test_join_by_other_thread() {
     stack_state state;
@@ -194,6 +217,7 @@ boost::unit_test::test_suite * init_unit_test_suite( int, char* []) {
     test->add( BOOST_TEST_CASE( & test_join) );
     test->add( BOOST_TEST_CASE( & test_detach) );
     test->add( BOOST_TEST_CASE( & test_function_throws_on_copy) );
+    test->add( BOOST_TEST_CASE( & test_function_is_destroyed_by_fiber) );
 #if ! defined(BOOST_FIBERS_NO_ATOMICS)
     test->add( BOOST_TEST_CASE( & test_join_by_other_thread) );
     test->add( BOOST_TEST_CASE( & test_detach_by_other_thread) );

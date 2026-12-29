@@ -344,7 +344,8 @@ new fiber. If [class_link launch] is specified (or defaulted) to
 opportunity. If `launch` is specified as `dispatch`, the calling fiber
 is suspended and the new fiber is entered immediately. The new fiber takes
 ownership of `properties`, see [link custom_own_properties Pass Properties to a
-Fiber].]]
+Fiber]. After `fn` has returned, the new fiber destroys its copies of `fn` and
+`args`: __join__ waits for their destructors, which might suspend the new fiber.]]
 [[Postconditions:] [`*this` refers to the newly created fiber of execution.]]
 [[Throws:] [`std::bad_alloc` if the stack can not be allocated. Exceptions
 thrown by copy- or move-operations of `fn` and `args`. The properties are
