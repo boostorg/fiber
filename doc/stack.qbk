@@ -304,8 +304,15 @@ as stack space which suppresses the errors.
 Sanitizers (GCC/Clang) are confused by the stack switches.
 The library (and Boost.Context too) is required to be compiled with property (b2 command-line)
 `context-impl=ucontext` and compilers sanitizer options.
-Users must define `BOOST_USE_ASAN` before including any Boost.Context headers
+AddressSanitizer also requires that `BOOST_USE_ASAN` is defined for both libraries and for all code
+that includes their headers. b2 defines it if `context-impl=ucontext` and `address-sanitizer=on`
+(or `norecover`) are specified. Users must define it before including any Boost.Context headers
 when linking against Boost binaries.
+
+Without this macro AddressSanitizer reports errors that do not exist. If several threads execute
+the same fibers (__shared_work__, __work_stealing__ and __shared_launch__), then the program might
+even crash: AddressSanitizer stores local variables in memory that belongs to the executing thread
+and that is released when this thread terminates.
 
 [endsect]
 
