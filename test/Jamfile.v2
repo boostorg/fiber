@@ -53,6 +53,20 @@ rule native-impl ( properties * )
     return $(result) ;
 }
 
+# AddressSanitizer has to know the stack of each fiber, and only the implementation based on
+# ucontext_t tells it about the switches. With the others it reports errors that do not exist, for
+# instance if a fiber is resumed after the thread that has started it has terminated.
+rule asan-requires-ucontext ( properties * )
+{
+    local result ;
+    if ( <address-sanitizer>on in $(properties) || <address-sanitizer>norecover in $(properties) )
+       && <context-impl>ucontext in [ native-impl $(properties) ]
+    {
+        result = true ;
+    }
+    return $(result) ;
+}
+
 rule fcontext-impl ( properties * )
 {
     # Boost.Context always uses WinFiber on Windows ARM64, unless inline-asm is requested
@@ -62,7 +76,31 @@ rule fcontext-impl ( properties * )
     {
         return <build>no ;
     }
+    if [ asan-requires-ucontext $(properties) ]
+    {
+        return <build>no ;
+    }
     return <context-impl>fcontext ;
+}
+
+rule no-inline-asm-with-asan ( properties * )
+{
+    local result ;
+    if [ asan-requires-ucontext $(properties) ]
+    {
+        result = <build>no ;
+    }
+    return $(result) ;
+}
+
+# for tests that are built with one implementation only
+rule single-impl ( properties * )
+{
+    if [ asan-requires-ucontext $(properties) ]
+    {
+        return <context-impl>ucontext ;
+    }
+    return [ fcontext-impl $(properties) ] ;
 }
 
 
@@ -70,6 +108,7 @@ rule fcontext-impl ( properties * )
 local only-when-inline-asm-is-supported =
     [ check-target-builds /boost/context/test//is_inline_asm_supported
         "inline assembly context switch" : : <build>no ]
+    <conditional>@no-inline-asm-with-asan
   ;
 
 local inline-asm-cxx11-requires =
@@ -740,7 +779,7 @@ test-suite asm :
 
 [ run test_spinlock.cpp :
     : :
-    <conditional>@fcontext-impl
+    <conditional>@single-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -759,7 +798,7 @@ test-suite asm :
 
 [ run test_no_atomics.cpp :
     : :
-    <conditional>@fcontext-impl
+    <conditional>@single-impl
     [ requires cxx11_auto_declarations
                cxx11_constexpr
                cxx11_defaulted_functions
@@ -1936,7 +1975,7 @@ explicit ws2_32 mswsock ;
 test-suite asio :
 [ run test_asio_use_fiber.cpp :
     : :
-    <conditional>@fcontext-impl
+    <conditional>@single-impl
     <library>/boost/fiber//boost_fiber_asio
     <target-os>windows:<library>ws2_32
     <target-os>windows:<library>mswsock
@@ -1959,7 +1998,7 @@ test-suite asio :
 
 [ run test_asio_round_robin.cpp :
     : :
-    <conditional>@fcontext-impl
+    <conditional>@single-impl
     <library>/boost/fiber//boost_fiber_asio
     <target-os>windows:<library>ws2_32
     <target-os>windows:<library>mswsock
