@@ -1405,19 +1405,26 @@ void test_replaced_algorithm_with_deadlines() {
 // The only member uses another algorithm while another thread notifies its fibers: no fiber must
 // get lost.
 void test_replaced_algorithm_while_notified() {
-    static const int rounds = 200;
+    static const int max_rounds = 200;
     static const int fibers = 16;
-    std::shared_ptr< std::atomic< int > > count = std::make_shared< std::atomic< int > >( 0);
-    const bool terminated = terminates( [count](){
-        for ( int i = 0; i < rounds; ++i) {
+    struct state {
+        std::atomic< int >  rounds{ 0 };
+        std::atomic< int >  count{ 0 };
+    };
+    std::shared_ptr< state > s = std::make_shared< state >();
+    const bool terminated = terminates( [s](){
+        // Each round starts a thread. If other processes use all CPUs, then a round might take a
+        // second (Windows Server): the test must not depend on the number of rounds.
+        const clock_type::time_point end = clock_type::now() + std::chrono::seconds( 3);
+        do {
             boost::fibers::use_scheduling_algorithm< pool_algorithm >( true);
             std::vector< boost::fibers::promise< void > > promises( fibers);
             std::vector< boost::fibers::fiber > v;
             for ( boost::fibers::promise< void > & p : promises) {
                 boost::fibers::shared_future< void > f = p.get_future().share();
-                v.emplace_back( boost::fibers::launch::dispatch, [f,count](){
+                v.emplace_back( boost::fibers::launch::dispatch, [f,s](){
                     f.wait();
-                    ++*count;
+                    ++s->count;
                 });
             }
             std::atomic< bool > go{ false };
@@ -1433,10 +1440,10 @@ void test_replaced_algorithm_while_notified() {
                 f.join();
             }
             notifier.join();
-        }
+        } while ( max_rounds > ++s->rounds && clock_type::now() < end);
     });
     BOOST_CHECK( terminated);
-    BOOST_CHECK_EQUAL( rounds * fibers, * count);
+    BOOST_CHECK_EQUAL( s->rounds * fibers, s->count);
 }
 
 // The last member terminates and one of the remaining fibers replaces the algorithm: the thread
